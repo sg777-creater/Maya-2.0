@@ -75,6 +75,28 @@ data class DraftReplyResponse(
     @Json(name = "memories_referenced") val memoriesReferenced: Int,
 )
 
+@JsonClass(generateAdapter = true)
+data class ChatMayaMessage(
+    val role: String,
+    val content: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatMayaRequest(
+    val message: String,
+    @Json(name = "voice_name") val voiceName: String,
+    @Json(name = "display_name") val displayName: String,
+    @Json(name = "device_time") val deviceTime: String,
+    @Json(name = "battery_percent") val batteryPercent: Int?,
+    val history: List<ChatMayaMessage>,
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatMayaResponse(
+    val reply: String,
+    @Json(name = "voice_name") val voiceName: String? = null,
+)
+
 /**
  * Retrofit contract targeting Supabase Auth (/auth/v1/), PostgREST (/rest/v1/),
  * and Edge Functions (/functions/v1/).
@@ -208,4 +230,11 @@ interface SupabaseApi {
         @Header("Authorization") bearer: String,
         @Body request: DraftReplyRequest,
     ): Response<DraftReplyResponse>
+
+    @POST("functions/v1/chat-maya")
+    suspend fun chatMaya(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Body request: ChatMayaRequest,
+    ): Response<ChatMayaResponse>
 }

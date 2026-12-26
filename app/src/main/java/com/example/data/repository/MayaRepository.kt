@@ -19,6 +19,8 @@ import com.example.data.model.MemoryNote
 import com.example.data.model.SupabaseStatus
 import com.example.data.model.UserProfile
 import com.example.data.supabase.AuthCredentialsRequest
+import com.example.data.supabase.ChatMayaMessage
+import com.example.data.supabase.ChatMayaRequest
 import com.example.data.supabase.DraftReplyRequest
 import com.example.data.supabase.RouteIntentRequest
 import com.example.data.supabase.SupabaseApi
@@ -54,9 +56,11 @@ interface MayaRepository {
     val memoriesFlow: Flow<List<MemoryNote>>
     val autonomousModeFlow: Flow<Boolean>
     val killSwitchFlow: Flow<Boolean>
+    val voiceIdFlow: Flow<String>
     val authSessionFlow: StateFlow<AuthSessionState>
 
     suspend fun saveProfile(profile: UserProfile)
+    suspend fun saveVoiceId(voiceId: String)
     suspend fun setAutonomousMode(enabled: Boolean)
     suspend fun setKillSwitch(active: Boolean)
     suspend fun upsertRule(rule: AutomationRule)
@@ -72,6 +76,14 @@ interface MayaRepository {
     suspend fun draftReplyViaEdge(incomingMessage: String, preferredTone: String): EdgeDraftOutcome?
     suspend fun routeIntentViaEdge(utterance: String): String?
     suspend fun understandScreenViaEdge(appPackage: String, visibleText: String): String?
+    suspend fun chatViaEdge(
+        message: String,
+        voiceName: String,
+        displayName: String,
+        deviceTime: String,
+        batteryPercent: Int?,
+        history: List<Pair<Boolean, String>>,
+    ): String?
 }
 
 class DefaultMayaRepository(
@@ -85,6 +97,7 @@ class DefaultMayaRepository(
         val MEMORIES_JSON = stringPreferencesKey("memories_json")
         val AUTONOMOUS = booleanPreferencesKey("autonomous_mode")
         val KILL_SWITCH = booleanPreferencesKey("kill_switch")
+        val VOICE_ID = stringPreferencesKey("selected_voice_id")
     }
 
     private val moshi: Moshi = Moshi.Builder()
@@ -155,10 +168,17 @@ class DefaultMayaRepository(
 
     override val killSwitchFlow: Flow<Boolean> = context.mayaDataStore.data.map { it[Keys.KILL_SWITCH] ?: false }
 
+    override val voiceIdFlow: Flow<String> = context.mayaDataStore.data.map { it[Keys.VOICE_ID] ?: "aarohi" }
+
+    override suspend fun saveVoiceId(voiceId: String) {
+        context.mayaDataStore.edit { it[Keys.VOICE_ID] = voiceId }
+    }
+
     override suspend fun saveProfile(profile: UserProfile) {
         val scopedProfile = _authSession.value.userId?.let { profile.copy(id = it) } ?: profile
         context.mayaDataStore.edit { prefs ->
             prefs[Keys.PROFILE_JSON] = profileAdapter.toJson(scopedProfile)
+            prefs[Keys.VOICE_ID] = profile.voiceId
         }
         val api = supabaseApi ?: return
         val bearer = bearerHeader() ?: return
@@ -408,6 +428,35 @@ class DefaultMayaRepository(
                 if (res.isSuccessful) res.body()?.screenSummary else null
             }.getOrNull()
         }
+
+    override suspend fun chatViaEdge(
+        message: String,
+        voiceName: String,
+        displayName: String,
+        deviceTime: String,
+        batteryPercent: Int?,
+        history: List<Pair<Boolean, String>>,
+    ): String? = withContext(Dispatchers.IO) {
+        val api = supabaseApi ?: return@withContext null
+        val bearer = bearerHeader() ?: return@withContext null
+        runCatching {
+            val res = api.chatMaya(
+                apiKey = SupabaseConfig.publishableKey,
+                bearer = bearer,
+                request = ChatMayaRequest(
+                    message = message,
+                    voiceName = voiceName,
+                    displayName = displayName,
+                    deviceTime = deviceTime,
+                    batteryPercent = batteryPercent,
+                    history = history.takeLast(8).map { (fromMaya, text) ->
+                        ChatMayaMessage(role = if (fromMaya) "assistant" else "user", content = text)
+                    },
+                ),
+            )
+            res.body()?.reply?.takeIf { res.isSuccessful && it.isNotBlank() }
+        }.getOrNull()
+    }
 
     override suspend fun testSupabaseConnection(): SupabaseStatus = withContext(Dispatchers.IO) {
         val urlOk = SupabaseConfig.isUrlValid

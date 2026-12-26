@@ -8,7 +8,6 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -63,6 +62,7 @@ import com.example.service.MayaWakeService
 import com.example.ui.MayaViewModel
 import com.example.ui.components.ActionConfirmationSheet
 import com.example.ui.components.MayaTopBar
+import com.example.ui.components.VoicePickerSheet
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.RulesScreen
@@ -104,9 +104,9 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentTab by rememberSaveable { mutableStateOf(MayaTab.HOME) }
+    var showVoicePicker by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Return to Home tab on Back press from secondary tabs
     BackHandler(enabled = currentTab != MayaTab.HOME) {
         currentTab = MayaTab.HOME
     }
@@ -129,23 +129,19 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
         }
     }
 
+    val liveTalkPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.startLiveTalkAfterPermission()
+        }
+    }
+
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             MayaMediaProjectionService.start(context, result.resultCode, result.data!!)
-        }
-    }
-
-    val speechLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val spoken = matches?.firstOrNull()
-            if (!spoken.isNullOrBlank()) {
-                viewModel.submitCommand(spoken, sourceTag = "Voice")
-            }
         }
     }
 
@@ -167,14 +163,19 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
         }
     }
 
-    fun launchSpeechDictation() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo Maya ko…")
+    fun handleToggleLiveTalk() {
+        if (state.liveTalk.isActive) {
+            viewModel.toggleLiveTalk()
+            return
         }
-        runCatching { speechLauncher.launch(intent) }.onFailure {
-            viewModel.triggerSimulatedWake()
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            viewModel.toggleLiveTalk()
+        } else {
+            liveTalkPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -263,9 +264,10 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
                             MayaTab.HOME -> HomeScreen(
                                 state = state,
                                 onTapOrb = viewModel::triggerSimulatedWake,
+                                onToggleLiveTalk = ::handleToggleLiveTalk,
+                                onOpenVoicePicker = { showVoicePicker = true },
                                 onCommandInputChange = viewModel::updateCommandInput,
                                 onSubmitCommand = { viewModel.submitCommand() },
-                                onStartVoiceDictation = ::launchSpeechDictation,
                                 onToggleAutonomous = viewModel::toggleAutonomousMode,
                                 onRunScenario = viewModel::sendQuickScenario,
                                 onOpenRulesTab = { currentTab = MayaTab.RULES },
@@ -312,6 +314,7 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
                                 state = state,
                                 onSaveProfile = viewModel::saveProfile,
                                 onToggleVoiceReplies = viewModel::toggleVoiceReplies,
+                                onOpenVoicePicker = { showVoicePicker = true },
                                 onTestSupabase = viewModel::testSupabase,
                                 onSyncSupabaseNow = viewModel::syncSupabaseNow,
                                 onSignInSupabase = viewModel::signInSupabase,
@@ -324,6 +327,15 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
                 }
             }
         }
+    }
+
+    if (showVoicePicker) {
+        VoicePickerSheet(
+            selectedVoiceId = state.selectedVoiceId,
+            onSelectVoice = { profile -> viewModel.selectVoice(profile, preview = true) },
+            onPreviewVoice = { profile -> viewModel.previewVoice(profile) },
+            onDismiss = { showVoicePicker = false },
+        )
     }
 
     state.pendingAction?.let { pending ->

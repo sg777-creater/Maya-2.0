@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.MayaMode
 import com.example.data.model.MayaTone
+import com.example.data.model.MayaVoices
 import com.example.data.model.UserProfile
 import com.example.data.supabase.SupabaseConfig
 import com.example.ui.MayaUiState
@@ -66,6 +67,7 @@ fun SetupScreen(
     state: MayaUiState,
     onSaveProfile: (UserProfile) -> Unit,
     onToggleVoiceReplies: (Boolean) -> Unit,
+    onOpenVoicePicker: () -> Unit,
     onTestSupabase: () -> Unit,
     onSyncSupabaseNow: () -> Unit,
     onSignInSupabase: (String, String) -> Unit,
@@ -83,6 +85,7 @@ fun SetupScreen(
     var showDeployGuide by remember { mutableStateOf(false) }
 
     val clipboard = LocalClipboardManager.current
+    val activeVoice = MayaVoices.byId(state.selectedVoiceId)
 
     LaunchedEffect(state.profile) {
         displayName = state.profile.displayName
@@ -159,6 +162,16 @@ fun SetupScreen(
                             .testTag("profile_name_input"),
                     )
 
+                    OutlinedButton(
+                        onClick = onOpenVoicePicker,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("setup_voice_picker_button"),
+                    ) {
+                        Text("Voice: ${activeVoice.name} (${activeVoice.roleLabel}) · Change (7)")
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Preferred Tone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(
@@ -210,7 +223,7 @@ fun SetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Speak replies aloud (en-IN TTS)", style = MaterialTheme.typography.bodyMedium)
+                        Text("बोलकर जवाब दें (Hindi TTS)", style = MaterialTheme.typography.bodyMedium)
                         Switch(
                             checked = state.voiceRepliesEnabled,
                             onCheckedChange = onToggleVoiceReplies,
@@ -490,6 +503,7 @@ supabase db push
 supabase functions deploy understand-screen
 supabase functions deploy route-intent
 supabase functions deploy draft-reply
+supabase functions deploy chat-maya
         """.trimIndent()
         AlertDialog(
             onDismissRequest = { showDeployGuide = false },

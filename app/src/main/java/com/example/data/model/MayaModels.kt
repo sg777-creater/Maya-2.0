@@ -59,6 +59,7 @@ data class UserProfile(
     @Json(name = "preferred_tone") val preferredTone: String = MayaTone.HINGLISH_WARM.apiValue,
     @Json(name = "active_mode") val activeMode: String = MayaMode.SIDEKICK.apiValue,
     @Json(name = "wake_word_enabled") val wakeWordEnabled: Boolean = true,
+    @Transient val voiceId: String = "aarohi",
 )
 
 @JsonClass(generateAdapter = true)
@@ -107,6 +108,7 @@ enum class ActionType {
     CONTROL_MEDIA,
     SAVE_MEMORY,
     SUMMARIZE_SCREEN,
+    OPEN_APP,
     GENERAL_CHAT,
 }
 

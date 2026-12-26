@@ -8,3 +8,6 @@ verify_jwt = true
 
 [functions.draft-reply]
 verify_jwt = true
+
+[functions.chat-maya]
+verify_jwt = true

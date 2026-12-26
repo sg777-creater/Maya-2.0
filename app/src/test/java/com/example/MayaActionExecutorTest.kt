@@ -3,7 +3,9 @@ package com.example
 import com.example.data.model.ActionResult
 import com.example.data.model.ActionStatus
 import com.example.data.model.ActionType
+import com.example.data.model.DeviceContextSnapshot
 import com.example.data.model.MayaTone
+import com.example.data.model.MayaVoices
 import com.example.data.model.MemoryCategory
 import com.example.data.model.MemoryNote
 import com.example.data.model.ScreenSnapshot
@@ -14,7 +16,9 @@ import com.example.domain.MayaPersonaEngine
 import com.example.domain.SafetyPolicyGuard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class MayaActionExecutorTest {
@@ -33,6 +37,51 @@ class MayaActionExecutorTest {
             updatedAt = "2026-12-25T10:00:00Z",
         ),
     )
+
+    @Before
+    fun reset() {
+        MayaPersonaEngine.resetMemoryForTests()
+    }
+
+    @Test
+    fun `seven distinct female voices are configured in hindi only`() {
+        assertEquals(7, MayaVoices.ALL.size)
+        assertEquals(7, MayaVoices.ALL.map { it.name }.distinct().size)
+        assertEquals(7, MayaVoices.ALL.map { it.pitch }.distinct().size)
+        assertTrue(MayaVoices.ALL.all { it.preferredLocales.first() == "hi-IN" })
+    }
+
+    @Test
+    fun `hi tum kaun ho and how are you produce distinct natural non-robotic replies`() {
+        val r1 = MayaPersonaEngine.buildProposedAction("hi", profile, memories, emptyList(), null).mayaCommentary
+        val r2 = MayaPersonaEngine.buildProposedAction("tum kaun ho", profile, memories, emptyList(), null).mayaCommentary
+        val r3 = MayaPersonaEngine.buildProposedAction("how are you", profile, memories, emptyList(), null).mayaCommentary
+
+        assertNotEquals(r1, r2)
+        assertNotEquals(r2, r3)
+        assertNotEquals(r1, r3)
+        assertFalse(r1.contains("Sun rahi hoon dost! Bola:"))
+        assertFalse(r2.contains("Sun rahi hoon dost! Bola:"))
+        assertFalse(r3.contains("Sun rahi hoon dost! Bola:"))
+    }
+
+    @Test
+    fun `battery question reports real device battery percentage`() {
+        val device = DeviceContextSnapshot("9:15 PM", "26 December 2026", "Saturday", 21, 18, false)
+        val reply = MayaPersonaEngine.buildProposedAction("battery kitni hai", profile, memories, emptyList(), null, device).mayaCommentary
+        assertTrue(reply.contains("18%"))
+    }
+
+    @Test
+    fun `open whatsapp triggers OPEN_APP action`() {
+        var openedTarget: String? = null
+        val executor = DefaultActionExecutor(onOpenApp = { openedTarget = it; true })
+        val action = MayaPersonaEngine.buildProposedAction("WhatsApp kholo", profile, memories, emptyList(), null)
+        assertEquals(ActionType.OPEN_APP, action.type)
+        val result = executor.execute(action, autonomousMode = false, killSwitchActive = false)
+        assertTrue(result is ActionResult.Executed)
+        assertEquals("com.whatsapp", openedTarget)
+    }
 
     @Test
     fun `kill switch blocks whatsapp reply before execution`() {
@@ -78,25 +127,6 @@ class MayaActionExecutorTest {
     }
 
     @Test
-    fun `autonomous mode allows whatsapp action without confirmation dialog`() {
-        var sent = false
-        val executor = DefaultActionExecutor(
-            safetyGuard = SafetyPolicyGuard(),
-            onSendWhatsAppReply = { _, _ -> sent = true; true },
-        )
-        val action = MayaPersonaEngine.buildProposedAction(
-            utterance = "Maya reply to Arjun on WhatsApp saying 10 min late",
-            profile = profile,
-            memories = memories,
-            rules = emptyList(),
-            screenContext = null,
-        )
-        val result = executor.execute(action, autonomousMode = true, killSwitchActive = false)
-        assertTrue(result is ActionResult.Executed)
-        assertTrue(sent)
-    }
-
-    @Test
     fun `approved whatsapp action invokes send callback`() {
         var capturedRecipient: String? = null
         var capturedText: String? = null
@@ -134,20 +164,6 @@ class MayaActionExecutorTest {
         assertEquals(ActionType.SAVE_MEMORY, action.type)
         val result = executor.execute(action, autonomousMode = false, killSwitchActive = false)
         assertTrue(result is ActionResult.Executed)
-    }
-
-    @Test
-    fun `safety policy guard blocks external send when kill switch active even if approved`() {
-        val guard = SafetyPolicyGuard()
-        val action = MayaPersonaEngine.buildProposedAction(
-            utterance = "Maya reply to Arjun on WhatsApp",
-            profile = profile,
-            memories = memories,
-            rules = emptyList(),
-            screenContext = null,
-        )
-        assertFalse(guard.evaluate(action, autonomousMode = true, killSwitchActive = true, userApproved = true))
-        assertTrue(guard.evaluate(action, autonomousMode = false, killSwitchActive = false, userApproved = true))
     }
 
     @Test

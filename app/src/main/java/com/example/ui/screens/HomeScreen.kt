@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,12 +27,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PauseCircle
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,9 +55,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ChatBubble
-import com.example.data.model.MayaMode
+import com.example.data.model.MayaVoices
 import com.example.data.model.ScreenSnapshot
 import com.example.domain.MayaPersonaEngine
 import com.example.ui.MayaUiState
@@ -63,20 +68,30 @@ import com.example.ui.components.MayaVoiceOrb
 fun HomeScreen(
     state: MayaUiState,
     onTapOrb: () -> Unit,
+    onToggleLiveTalk: () -> Unit,
+    onOpenVoicePicker: () -> Unit,
     onCommandInputChange: (String) -> Unit,
     onSubmitCommand: () -> Unit,
-    onStartVoiceDictation: () -> Unit,
     onToggleAutonomous: (Boolean) -> Unit,
     onRunScenario: (label: String, command: String, snapshot: ScreenSnapshot?) -> Unit,
     onOpenRulesTab: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val activeVoice = MayaVoices.byId(state.selectedVoiceId)
     val greeting = MayaPersonaEngine.greeting(
-        profile = state.profile,
+        profile = state.profile.copy(voiceId = activeVoice.id),
         wakeActive = state.profile.wakeWordEnabled,
         muted = state.isMuted,
         killed = state.killSwitchActive,
     )
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.chat.size) {
+        if (state.chat.isNotEmpty()) {
+            // Scroll smoothly to the newest message bubble
+            listState.animateScrollToItem(state.chat.size + 3)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -92,6 +107,7 @@ fun HomeScreen(
             ),
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -104,7 +120,10 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     MayaVoiceOrb(
-                        wakeState = state.wakeState,
+                        wakeState = if (state.liveTalk.isActive) {
+                            if (state.liveTalk.isSpeaking) com.example.data.model.WakeState.SPEAKING
+                            else com.example.data.model.WakeState.CAPTURING_COMMAND
+                        } else state.wakeState,
                         audioLevel = state.audioLevel,
                         isMuted = state.isMuted,
                         killSwitchActive = state.killSwitchActive,
@@ -117,12 +136,85 @@ fun HomeScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Tap orb to simulate \"Maya\" wake · ${MayaMode.fromApi(state.profile.activeMode).label} mode",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Prominent Live Talk & 7-Voice Switcher row
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = onToggleLiveTalk,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (state.liveTalk.isActive) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("live_talk_toggle_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (state.liveTalk.isActive) Icons.Filled.Stop else Icons.Filled.GraphicEq,
+                                    contentDescription = if (state.liveTalk.isActive) "Stop Live Talk" else "Start Live Talk",
+                                    tint = if (state.liveTalk.isActive) MaterialTheme.colorScheme.onSecondary
+                                    else MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (state.liveTalk.isActive) "Live ON · Stop" else "Live Talk",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (state.liveTalk.isActive) MaterialTheme.colorScheme.onSecondary
+                                    else MaterialTheme.colorScheme.onPrimary,
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onOpenVoicePicker,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp))
+                                .testTag("open_voice_picker_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.RecordVoiceOver,
+                                    contentDescription = "Choose from 7 female voices",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "${activeVoice.name} · 7 Voices",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.liveTalk.isActive) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = state.liveTalk.partialTranscript.ifBlank { state.liveTalk.statusHint },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -156,9 +248,9 @@ fun HomeScreen(
                             }
                             Text(
                                 text = if (state.autonomousMode) {
-                                    "Acts faster on rules; Stop button always cuts power."
+                                    "Acts like her own phone; Stop always pauses instantly."
                                 } else {
-                                    "Shows human-in-the-loop sheet before sending."
+                                    "Asks you before sending messages."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -202,83 +294,59 @@ fun HomeScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Try a Hinglish demo flow",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AssistChip(
+                        onClick = { onRunScenario("Chat", "Aaj mera mood thoda low hai, kuch acha bolo", null) },
+                        label = { Text("Mood check") },
+                        leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp)) },
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AssistChip(
-                            onClick = {
-                                onRunScenario(
-                                    "WhatsApp · Arjun",
-                                    "Maya, reply to Arjun on WhatsApp saying I'm 10 min late",
-                                    ScreenSnapshot(
-                                        appPackage = "com.whatsapp",
-                                        appLabel = "WhatsApp",
-                                        senderName = "Arjun",
-                                        visibleText = "Bro kahan tak pahuncha? Turf slot start hone wala hai!",
-                                        capturedVia = "Demo Context",
-                                    ),
-                                )
-                            },
-                            label = { Text("Reply Arjun (late)") },
-                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp)) },
-                            modifier = Modifier.testTag("demo_whatsapp_arjun"),
-                        )
-                        AssistChip(
-                            onClick = {
-                                onRunScenario(
-                                    "WhatsApp · Mom",
-                                    "Maya, Mom ko WhatsApp reply draft karo about chai",
-                                    ScreenSnapshot(
-                                        appPackage = "com.whatsapp",
-                                        appLabel = "WhatsApp",
-                                        senderName = "Mom",
-                                        visibleText = "Beta kab tak ghar aa raha hai? Chai banaoon?",
-                                        capturedVia = "Demo Context",
-                                    ),
-                                )
-                            },
-                            label = { Text("Mom chai reply") },
-                            modifier = Modifier.testTag("demo_whatsapp_mom"),
-                        )
-                        AssistChip(
-                            onClick = {
-                                onRunScenario(
-                                    "YouTube",
-                                    "Maya, pause YouTube video",
-                                    ScreenSnapshot(
-                                        appPackage = "com.google.android.youtube",
-                                        appLabel = "YouTube",
-                                        senderName = null,
-                                        visibleText = "Playing: Late Night Lo-Fi Coding Mix",
-                                        capturedVia = "AccessibilityBridge",
-                                    ),
-                                )
-                            },
-                            label = { Text("Pause YouTube") },
-                            leadingIcon = { Icon(Icons.Filled.PauseCircle, null, modifier = Modifier.size(16.dp)) },
-                            modifier = Modifier.testTag("demo_youtube_pause"),
-                        )
-                        AssistChip(
-                            onClick = {
-                                onRunScenario(
-                                    "Memory",
-                                    "Maya remember I prefer adrak chai over coffee after 5pm",
-                                    null,
-                                )
-                            },
-                            label = { Text("Save chai note") },
-                            modifier = Modifier.testTag("demo_save_memory"),
-                        )
-                    }
+                    AssistChip(
+                        onClick = { onRunScenario("Phone", "Battery kitni hai aur time kya hua?", null) },
+                        label = { Text("Battery & Time") },
+                    )
+                    AssistChip(
+                        onClick = {
+                            onRunScenario(
+                                "WhatsApp · Arjun",
+                                "Maya, reply to Arjun on WhatsApp saying I'm 10 min late",
+                                ScreenSnapshot(
+                                    appPackage = "com.whatsapp",
+                                    appLabel = "WhatsApp",
+                                    senderName = "Arjun",
+                                    visibleText = "Bro kahan tak pahuncha? Turf slot start hone wala hai!",
+                                    capturedVia = "Demo Context",
+                                ),
+                            )
+                        },
+                        label = { Text("Reply Arjun") },
+                        modifier = Modifier.testTag("demo_whatsapp_arjun"),
+                    )
+                    AssistChip(
+                        onClick = { onRunScenario("Fun", "Koi mast joke sunao", null) },
+                        label = { Text("Joke sunao") },
+                    )
+                    AssistChip(
+                        onClick = {
+                            onRunScenario(
+                                "YouTube",
+                                "Maya, pause YouTube video",
+                                ScreenSnapshot(
+                                    appPackage = "com.google.android.youtube",
+                                    appLabel = "YouTube",
+                                    senderName = null,
+                                    visibleText = "Playing: Late Night Lo-Fi Coding Mix",
+                                    capturedVia = "AccessibilityBridge",
+                                ),
+                            )
+                        },
+                        label = { Text("Pause YouTube") },
+                        leadingIcon = { Icon(Icons.Filled.PauseCircle, null, modifier = Modifier.size(16.dp)) },
+                    )
                 }
             }
 
@@ -289,7 +357,7 @@ fun HomeScreen(
             item { Spacer(modifier = Modifier.height(6.dp)) }
         }
 
-        // Voice / Text Composer
+        // Voice / Text Composer (single-line clean placeholder — zero wrapping!)
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 4.dp,
@@ -303,20 +371,24 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(
-                    onClick = onStartVoiceDictation,
+                    onClick = onToggleLiveTalk,
                     modifier = Modifier.testTag("composer_mic_button"),
                 ) {
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            .background(
+                                if (state.liveTalk.isActive) MaterialTheme.colorScheme.secondary
+                                else MaterialTheme.colorScheme.primaryContainer,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Mic,
-                            contentDescription = "Speak command to Maya",
-                            tint = MaterialTheme.colorScheme.primary,
+                            imageVector = if (state.liveTalk.isActive) Icons.Filled.Stop else Icons.Filled.Mic,
+                            contentDescription = if (state.liveTalk.isActive) "Stop Live Talk" else "Start Live Talk",
+                            tint = if (state.liveTalk.isActive) MaterialTheme.colorScheme.onSecondary
+                            else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -327,8 +399,10 @@ fun HomeScreen(
                     onValueChange = onCommandInputChange,
                     placeholder = {
                         Text(
-                            "Bol ya type kar… e.g. \"Reply Arjun\"",
+                            text = if (state.liveTalk.isActive) "Sun rahi hoon… bolo!" else "Maya se baat karo…",
                             style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     },
                     singleLine = true,
@@ -361,7 +435,7 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send command",
+                            contentDescription = "Send message",
                             tint = if (state.commandInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
@@ -384,8 +458,7 @@ private fun StatusMiniChip(
         shape = RoundedCornerShape(999.dp),
         color = if (active) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
         else MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier
-            .clickable(onClick = onClick),
+        modifier = Modifier.clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

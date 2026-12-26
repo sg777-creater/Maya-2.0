@@ -9,25 +9,29 @@ import com.example.domain.DefaultActionExecutor
 import com.example.domain.InMemoryScreenContextProvider
 import com.example.domain.SafetyPolicyGuard
 import com.example.domain.ScreenContextProvider
+import com.example.service.DeviceContextHelper
 import com.example.service.MayaVoiceSpeaker
 import com.example.service.WakeWordController
 
 class AppContainer(application: Application) {
-    val repository: MayaRepository = DefaultMayaRepository(application.applicationContext)
+    val appContext = application.applicationContext
+    val repository: MayaRepository = DefaultMayaRepository(appContext)
     val screenContextProvider: ScreenContextProvider = InMemoryScreenContextProvider()
-    val wakeWordController: WakeWordController = WakeWordController(application.applicationContext)
-    val voiceSpeaker: MayaVoiceSpeaker = MayaVoiceSpeaker(application.applicationContext)
+    val wakeWordController: WakeWordController = WakeWordController(appContext)
+    val voiceSpeaker: MayaVoiceSpeaker = MayaVoiceSpeaker(appContext)
     val safetyPolicyGuard: SafetyPolicyGuard = SafetyPolicyGuard()
     val actionExecutor: ActionExecutor = DefaultActionExecutor(
         safetyGuard = safetyPolicyGuard,
         onSendWhatsAppReply = { recipient, text ->
-            // Dispatches through live WhatsApp RemoteInput when available; returns true cleanly in demo mode.
             val deliveredLive = MayaNotificationListenerService.sendReplyIfAvailable(
-                application.applicationContext,
+                appContext,
                 recipient,
                 text,
             )
             deliveredLive || !MayaNotificationListenerService.isConnected.value
+        },
+        onOpenApp = { target ->
+            DeviceContextHelper.launchTarget(appContext, target)
         },
     )
 }
