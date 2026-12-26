@@ -14,6 +14,7 @@ import com.example.domain.DefaultActionExecutor
 import com.example.domain.InMemoryScreenContextProvider
 import com.example.domain.MayaPersonaEngine
 import com.example.domain.SafetyPolicyGuard
+import com.example.service.MayaVoiceSpeaker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -49,6 +50,8 @@ class MayaActionExecutorTest {
         assertEquals(7, MayaVoices.ALL.map { it.name }.distinct().size)
         assertEquals(7, MayaVoices.ALL.map { it.pitch }.distinct().size)
         assertTrue(MayaVoices.ALL.all { it.preferredLocales.first() == "hi-IN" })
+        assertTrue(MayaVoices.ALL.all { it.pitch in 0.85f..1.25f })
+        assertTrue(MayaVoices.ALL.all { it.speechRate in 0.88f..1.12f })
     }
 
     @Test
@@ -66,10 +69,37 @@ class MayaActionExecutorTest {
     }
 
     @Test
+    fun `devanagari hindi live talk commands trigger real intents and battery info`() {
+        val device = DeviceContextSnapshot("9:15 PM", "26 December 2026", "Saturday", 21, 18, false)
+        val batteryReply = MayaPersonaEngine.buildProposedAction("बैटरी कितनी है", profile, memories, emptyList(), null, device).mayaCommentary
+        assertTrue(batteryReply.contains("18 प्रतिशत"))
+
+        val openAction = MayaPersonaEngine.buildProposedAction("वॉट्सऐप खोलो", profile, memories, emptyList(), null)
+        assertEquals(ActionType.OPEN_APP, openAction.type)
+        assertEquals("com.whatsapp", openAction.targetApp)
+
+        val waAction = MayaPersonaEngine.buildProposedAction("मम्मी को वॉट्सऐप पर रिप्लाई भेजो चाय के लिए", profile, memories, emptyList(), null)
+        assertEquals(ActionType.SEND_WHATSAPP_REPLY, waAction.type)
+        assertEquals("Mom", waAction.targetRecipient)
+        assertTrue(waAction.draftText.contains("चाय"))
+    }
+
+    @Test
+    fun `hindi tts normalizer converts tech words and strips markdown`() {
+        val normalized = MayaVoiceSpeaker.normalizeForHindiTts("Hello **Maya**! WhatsApp battery 18% — YouTube pause?")
+        assertTrue(normalized.contains("माया"))
+        assertTrue(normalized.contains("वॉट्सऐप"))
+        assertTrue(normalized.contains("बैटरी"))
+        assertTrue(normalized.contains("18 प्रतिशत"))
+        assertTrue(normalized.contains("यूट्यूब"))
+        assertFalse(normalized.contains("*"))
+    }
+
+    @Test
     fun `battery question reports real device battery percentage`() {
         val device = DeviceContextSnapshot("9:15 PM", "26 December 2026", "Saturday", 21, 18, false)
         val reply = MayaPersonaEngine.buildProposedAction("battery kitni hai", profile, memories, emptyList(), null, device).mayaCommentary
-        assertTrue(reply.contains("18%"))
+        assertTrue(reply.contains("18 प्रतिशत") || reply.contains("18%"))
     }
 
     @Test
@@ -148,7 +178,7 @@ class MayaActionExecutorTest {
         val result = executor.runApproved(action, killSwitchActive = false)
         assertTrue(result is ActionResult.Executed)
         assertEquals("Mom", capturedRecipient)
-        assertTrue(capturedText?.contains("chai", ignoreCase = true) == true)
+        assertTrue(capturedText?.contains("चाय") == true || capturedText?.contains("chai", ignoreCase = true) == true)
     }
 
     @Test

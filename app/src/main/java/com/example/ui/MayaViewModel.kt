@@ -102,8 +102,8 @@ class MayaViewModel(
                 ChatBubble(
                     id = "welcome-1",
                     fromMaya = true,
-                    text = "Arre hello! Main Maya hoon — ab ghar jaise khul ke baat karo. Live Talk dabao ya seedha likho, main apna dimaag lagake jawab doongi aur mobile ke kaam bhi sambhal loongi.",
-                    tag = "Aarohi · Warm Didi",
+                    text = "हाँ जी, हैलो! मैं माया हूँ। अब घर जैसे खुलकर बात करो — लाइव टॉक दबाओ या लिखो, वॉट्सऐप रिप्लाई से लेकर फ़ोन के छोटे काम तक सब संभाल लूँगी।",
+                    tag = "Aarohi · माया ओरिजिनल",
                     timestampLabel = timeLabel(),
                 ),
             ),
@@ -312,7 +312,7 @@ class MayaViewModel(
         viewModelScope.launch {
             val voice = MayaVoices.byId(_uiState.value.selectedVoiceId)
             wakeController.setTransientState(WakeState.WAKE_TRIGGERED)
-            val prompt = "Haan bolo! Main (${voice.name}) sun rahi hoon — kya kaam hai?"
+            val prompt = "हाँ बोलो! मैं सुन रही हूँ — क्या काम है?"
             addBubble(
                 fromMaya = true,
                 text = prompt,
@@ -497,8 +497,8 @@ class MayaViewModel(
             val result = executor.runApproved(edited, killSwitchActive = _uiState.value.killSwitchActive)
             when (result) {
                 is ActionResult.Executed -> {
-                    addBubble(fromMaya = true, text = "Bhej diya! ${result.message}", tag = "Sent")
-                    speaker.speak("Done, bhej diya!", _uiState.value.isMuted, _uiState.value.killSwitchActive)
+                    addBubble(fromMaya = true, text = result.message, tag = "Sent")
+                    speaker.speak("हो गया, भेज दिया!", _uiState.value.isMuted, _uiState.value.killSwitchActive)
                     repository.appendLog(edited.screenSummary, edited.draftText, true, ActionStatus.EXECUTED)
                 }
                 is ActionResult.Blocked -> {
@@ -518,7 +518,7 @@ class MayaViewModel(
         val action = _uiState.value.pendingAction ?: return
         _uiState.update { it.copy(pendingAction = null) }
         viewModelScope.launch {
-            addBubble(fromMaya = true, text = "Theek hai, cancel kar diya! Jab bole tab bhejenge.", tag = "Skipped")
+            addBubble(fromMaya = true, text = "ठीक है, अभी कैंसल कर दिया। जब बोलोगे तब भेज दूँगी।", tag = "Skipped")
             repository.appendLog(action.screenSummary, action.draftText, false, ActionStatus.DISMISSED)
         }
     }

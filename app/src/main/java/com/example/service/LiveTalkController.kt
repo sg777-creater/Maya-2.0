@@ -51,7 +51,7 @@ class LiveTalkController(
                     it.copy(
                         isActive = false,
                         isListening = false,
-                        statusHint = "Mic permission do, phir live baat shuru karte hain!",
+                        statusHint = "माइक की परमिशन दो, फिर सीधी बात शुरू करते हैं!",
                     )
                 }
                 return@post
@@ -61,7 +61,7 @@ class LiveTalkController(
                     it.copy(
                         isActive = false,
                         isListening = false,
-                        statusHint = "Speech service unavailable — chat box se baat kar sakte ho!",
+                        statusHint = "स्पीच सर्विस अभी उपलब्ध नहीं है — चैट बॉक्स में लिखकर बात कर लो!",
                     )
                 }
                 return@post
@@ -73,7 +73,7 @@ class LiveTalkController(
                     isActive = true,
                     isSpeaking = false,
                     partialTranscript = "",
-                    statusHint = "Live talk ON — khul ke bolo, main sun rahi hoon",
+                    statusHint = "लाइव टॉक चालू है — खुलकर बोलो, मैं सुन रही हूँ",
                 )
             }
             beginListeningInternal()
@@ -90,7 +90,7 @@ class LiveTalkController(
                 isListening = false,
                 isSpeaking = false,
                 partialTranscript = "",
-                statusHint = "Tap Live Talk to speak hands-free",
+                statusHint = "माया से सीधी बात करने के लिए Live Talk दबाओ",
             )
         }
     }
@@ -103,7 +103,7 @@ class LiveTalkController(
             runCatching { recognizer?.stopListening() }
             runCatching { recognizer?.cancel() }
             _state.update {
-                it.copy(isListening = false, isSpeaking = true, partialTranscript = "", statusHint = "Maya bol rahi hai…")
+                it.copy(isListening = false, isSpeaking = true, partialTranscript = "", statusHint = "माया बोल रही है…")
             }
         }
     }
@@ -113,7 +113,7 @@ class LiveTalkController(
             if (!_state.value.isActive) return@post
             isPausedForSpeech = false
             _state.update {
-                it.copy(isSpeaking = false, partialTranscript = "", statusHint = "Bolo, main sun rahi hoon…")
+                it.copy(isSpeaking = false, partialTranscript = "", statusHint = "बोलो, मैं सुन रही हूँ…")
             }
             scheduleRestart(delayMs = 350L)
         }
@@ -135,10 +135,10 @@ class LiveTalkController(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
             }
-            _state.update { it.copy(isListening = true, partialTranscript = "", statusHint = "Sun rahi hoon…") }
+            _state.update { it.copy(isListening = true, partialTranscript = "", statusHint = "सुन रही हूँ…") }
             recognizer?.startListening(intent)
         }.onFailure {
             destroyRecognizer()
@@ -178,11 +178,11 @@ class LiveTalkController(
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             consecutiveFailures = 0
-            _state.update { it.copy(isListening = true, statusHint = "Sun rahi hoon…") }
+            _state.update { it.copy(isListening = true, statusHint = "सुन रही हूँ…") }
         }
 
         override fun onBeginningOfSpeech() {
-            _state.update { it.copy(isListening = true, statusHint = "Haan, sun rahi hoon…") }
+            _state.update { it.copy(isListening = true, statusHint = "हाँ, सुन रही हूँ…") }
         }
 
         override fun onRmsChanged(rmsdB: Float) = Unit
@@ -190,7 +190,7 @@ class LiveTalkController(
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
-            _state.update { it.copy(isListening = false, statusHint = "Soch rahi hoon…") }
+            _state.update { it.copy(isListening = false, statusHint = "सोच रही हूँ…") }
         }
 
         override fun onError(error: Int) {
@@ -200,7 +200,7 @@ class LiveTalkController(
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                 -> {
                     // Normal silence during live conversation — quietly listen again, zero error spam.
-                    _state.update { it.copy(isListening = false, partialTranscript = "", statusHint = "Bolo, main yahin hoon…") }
+                    _state.update { it.copy(isListening = false, partialTranscript = "", statusHint = "बोलो, मैं यहीं हूँ…") }
                     scheduleRestart(delayMs = 420L)
                 }
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
@@ -217,7 +217,7 @@ class LiveTalkController(
                     consecutiveFailures++
                     destroyRecognizer()
                     val delayMs = (600L * consecutiveFailures.coerceAtMost(4))
-                    _state.update { it.copy(isListening = false, statusHint = "Ek second, dobara sun rahi hoon…") }
+                    _state.update { it.copy(isListening = false, statusHint = "एक सेकंड, दोबारा सुन रही हूँ…") }
                     scheduleRestart(delayMs = delayMs)
                 }
             }

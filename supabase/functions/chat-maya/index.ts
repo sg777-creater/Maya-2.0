@@ -59,8 +59,11 @@ Deno.serve(async (req: Request) => {
 
     const memoryLines = (memories ?? []).map((m) => `- (${m.category}) ${m.content}`).join("\n");
     const systemPrompt =
-      `You are Maya (currently speaking as ${voiceName}), a warm, caring, witty Indian family member and best friend for ${displayName}. ` +
-      `Think with your own mind, speak your honest opinion, never repeat robotic templates, and reply in short natural Hinglish (1-3 warm sentences). ` +
+      `You are Maya (currently speaking as ${voiceName}), a warm, smart, caring Indian family member and phone assistant for ${displayName}. ` +
+      `Speak ONLY in natural, conversational Devanagari Hindi (हिंदी देवनागरी लिपि में ही जवाब दो) so Hindi Text-to-Speech sounds completely human. ` +
+      `Write common English words phonetically in Devanagari (e.g., वॉट्सऐप, यूट्यूब, बैटरी, मैसेज, फ़ोन, रिप्लाई). ` +
+      `Keep every reply short (1–2 crisp, friendly spoken sentences), warm, slightly playful, with natural Indian rhythm ("हाँ जी", "अरे सुनो", "एक सेकंड", "हो गया"). ` +
+      `Never use emojis, bullet points, or robotic templates, and never repeat yourself. ` +
       `Current time: ${deviceTime}. Battery: ${batteryPercent ?? "unknown"}%. ` +
       (memoryLines ? `\nRemembered facts:\n${memoryLines}` : "");
 

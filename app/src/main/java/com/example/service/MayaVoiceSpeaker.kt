@@ -80,10 +80,7 @@ class MayaVoiceSpeaker(context: Context) {
 
     private fun speakInternal(text: String, force: Boolean) {
         if (!force && !enabled) return
-        val clean = text
-            .replace(Regex("[*_`#]"), "")
-            .trim()
-            .take(360)
+        val clean = normalizeForHindiTts(text).take(380)
         if (clean.isBlank()) {
             onSpeakingChanged?.invoke(false)
             return
@@ -114,8 +111,8 @@ class MayaVoiceSpeaker(context: Context) {
                     engine.language = Locale.forLanguageTag("hi")
                 }
             }
-            engine.setPitch(profile.pitch.coerceIn(0.75f, 1.45f))
-            engine.setSpeechRate(profile.speechRate.coerceIn(0.78f, 1.25f))
+            engine.setPitch(profile.pitch.coerceIn(0.85f, 1.25f))
+            engine.setSpeechRate(profile.speechRate.coerceIn(0.88f, 1.12f))
         }
     }
 
@@ -124,19 +121,15 @@ class MayaVoiceSpeaker(context: Context) {
         if (allVoices.isEmpty()) return emptyList()
 
         val femaleHints = listOf(
-            "female", "-f-", "#female", "hia", "hic", "hid", "hif", "hi-in-x-hia", "hi-in-x-hic",
-            "hi-in-x-hid", "hi-in-x-hif",
+            "female", "-f-", "#female", "hia", "hic", "hid", "hif",
+            "hi-in-x-hia", "hi-in-x-hic", "hi-in-x-hid", "hi-in-x-hif",
+            "neural", "wavenet",
         )
         val maleExclusions = listOf("#male", "male_", "-m-", "hib", "hie", "iom", "iod", "end")
 
-        // Strictly prefer offline Hindi voices first, then any Hindi voices.
-        val hindiOffline = allVoices.filter { v ->
-            v.locale.language == "hi" && !v.isNetworkConnectionRequired
-        }
-        val hindiAny = hindiOffline.ifEmpty {
-            allVoices.filter { v -> v.locale.language == "hi" }
-        }
-        val relevant = hindiAny.ifEmpty {
+        // Strictly use Hindi voices (including high-quality neural/network voices when present).
+        val hindiVoices = allVoices.filter { v -> v.locale.language == "hi" }
+        val relevant = hindiVoices.ifEmpty {
             allVoices.filter { v -> v.locale.country == "IN" && v.locale.language == "en" }
         }
 
@@ -144,10 +137,12 @@ class MayaVoiceSpeaker(context: Context) {
             val lower = voice.name.lowercase()
             if (maleExclusions.any { lower.contains(it) }) return@mapNotNull null
             var score = 0
-            if (voice.locale.language == "hi" && voice.locale.country == "IN") score += 60
-            else if (voice.locale.language == "hi") score += 45
-            if (femaleHints.any { lower.contains(it) }) score += 50
-            if (voice.quality >= Voice.QUALITY_HIGH) score += 8
+            if (voice.locale.language == "hi" && voice.locale.country == "IN") score += 70
+            else if (voice.locale.language == "hi") score += 50
+            if (femaleHints.any { lower.contains(it) }) score += 55
+            if (voice.quality >= Voice.QUALITY_VERY_HIGH) score += 28
+            else if (voice.quality >= Voice.QUALITY_HIGH) score += 18
+            else if (voice.quality >= Voice.QUALITY_NORMAL) score += 8
             if (!voice.isNetworkConnectionRequired) score += 6
             score to voice
         }
@@ -156,6 +151,57 @@ class MayaVoiceSpeaker(context: Context) {
             .sortedByDescending { it.first }
             .map { it.second }
             .distinctBy { it.name }
+    }
+
+    companion object {
+        private val EMOJI_OR_SYMBOL = Regex("[\\p{So}\\p{Cs}]+")
+        private val MARKDOWN = Regex("[*_`#~]")
+        private val TECH_REPLACEMENTS = listOf(
+            Regex("(?i)\\bwhatsapp\\b") to "वॉट्सऐप",
+            Regex("(?i)\\byoutube\\b") to "यूट्यूब",
+            Regex("(?i)\\binstagram\\b") to "इंस्टाग्राम",
+            Regex("(?i)\\bchrome\\b") to "क्रोम",
+            Regex("(?i)\\bsettings\\b") to "सेटिंग्स",
+            Regex("(?i)\\bcamera\\b") to "कैमरा",
+            Regex("(?i)\\bbattery\\b") to "बैटरी",
+            Regex("(?i)\\bcharging\\b") to "चार्जिंग",
+            Regex("(?i)\\bcharge\\b") to "चार्ज",
+            Regex("(?i)\\blive\\s*talk\\b") to "लाइव टॉक",
+            Regex("(?i)\\bmic\\b") to "माइक",
+            Regex("(?i)\\bmute\\b") to "म्यूट",
+            Regex("(?i)\\bfocus\\b") to "फ़ोकस",
+            Regex("(?i)\\bdriving\\b") to "ड्राइविंग",
+            Regex("(?i)\\bpause\\b") to "पॉज़",
+            Regex("(?i)\\bresume\\b") to "रिज़्यूम",
+            Regex("(?i)\\bplayback\\b") to "वीडियो",
+            Regex("(?i)\\bmessage\\b|\\bmsg\\b") to "मैसेज",
+            Regex("(?i)\\breply\\b") to "रिप्लाई",
+            Regex("(?i)\\bapprove\\b") to "अप्रूव",
+            Regex("(?i)\\bscreen\\b") to "स्क्रीन",
+            Regex("(?i)\\bphone\\b") to "फ़ोन",
+            Regex("(?i)\\bmaya\\b") to "माया",
+            Regex("(?i)\\bmins?\\b") to "मिनट",
+            Regex("(?i)\\bai\\b") to "ए आई",
+        )
+
+        /**
+         * Cleans text and converts common English UI/tech tokens to Devanagari
+         * so Android Hindi (`hi-IN`) TTS delivers natural, human-sounding speech.
+         */
+        fun normalizeForHindiTts(raw: String): String {
+            var s = raw
+                .replace(MARKDOWN, "")
+                .replace(EMOJI_OR_SYMBOL, "")
+                .replace("—", ", ")
+                .replace("·", ", ")
+                .replace("…", ", ")
+                .replace("%", " प्रतिशत")
+                .replace("&", " और ")
+            for ((pattern, replacement) in TECH_REPLACEMENTS) {
+                s = s.replace(pattern, replacement)
+            }
+            return s.replace(Regex("\\s{2,}"), " ").trim()
+        }
     }
 
     fun stop() {

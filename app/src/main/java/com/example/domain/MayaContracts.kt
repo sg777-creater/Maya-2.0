@@ -97,26 +97,26 @@ class DefaultActionExecutor(
             ActionType.SEND_WHATSAPP_REPLY -> {
                 val ok = onSendWhatsAppReply(action.targetRecipient, action.draftText)
                 if (ok) {
-                    val who = action.targetRecipient ?: "chat"
-                    ActionResult.Executed("Sent to $who: \"${action.draftText}\"")
+                    val who = action.targetRecipient ?: "चैट"
+                    ActionResult.Executed("हो गया! $who को भेज दिया: \"${action.draftText}\"")
                 } else {
-                    ActionResult.Failed("Reply bridge unavailable — Rules tab se Notification ya Accessibility bridge on karo.")
+                    ActionResult.Failed("रिप्लाई ब्रिज अभी बंद है — Rules टैब से Notification या Accessibility चालू कर दो।")
                 }
             }
             ActionType.CONTROL_MEDIA -> {
                 val ok = onControlMedia(action.draftText)
-                if (ok) ActionResult.Executed("Done! Media action: ${action.draftText}")
-                else ActionResult.Failed("Media command send nahi ho paya.")
+                if (ok) ActionResult.Executed("हो गया! ${action.draftText}")
+                else ActionResult.Failed("मीडिया कमांड नहीं जा पाया।")
             }
             ActionType.SAVE_MEMORY -> {
                 val ok = onSaveMemory(action.draftText)
-                if (ok) ActionResult.Executed("Pakka yaad rakh liya!")
-                else ActionResult.Failed("Memory note save nahi ho paya.")
+                if (ok) ActionResult.Executed("पक्का याद रख लिया!")
+                else ActionResult.Failed("नोट सेव नहीं हो पाया।")
             }
             ActionType.OPEN_APP -> {
                 val ok = onOpenApp(action.targetApp)
                 if (ok) ActionResult.Executed(action.mayaCommentary)
-                else ActionResult.Failed("Yeh app phone mein nahi mila (${action.targetApp}).")
+                else ActionResult.Failed("ये ऐप फ़ोन में नहीं मिला (${action.targetApp})।")
             }
             ActionType.SUMMARIZE_SCREEN,
             ActionType.GENERAL_CHAT,
@@ -141,10 +141,11 @@ class InMemoryScreenContextProvider : ScreenContextProvider {
 }
 
 /**
- * Warm, family-member Hinglish/English conversational brain for Maya.
- * - Never repeats the same line back-to-back (tracks recent replies).
- * - Uses live device time/date/battery and saved memory notes.
- * - Speaks her own mind naturally and handles real phone actions ("apna mobile & kaam samjh ke").
+ * Natural, warm, real-assistant conversational brain for Maya.
+ * - Understands both Devanagari Hindi (from hi-IN Live Talk) and Romanized Hinglish/English.
+ * - Speaks short, natural Devanagari Hindi lines so hi-IN TTS voices sound genuinely human.
+ * - Never repeats the same line back-to-back, uses live device clock/battery, and handles
+ *   WhatsApp replies, YouTube control, memory notes, and safe app launches.
  */
 object MayaPersonaEngine {
 
@@ -155,7 +156,7 @@ object MayaPersonaEngine {
         val pool = fresh.ifEmpty { candidates }
         val chosen = pool[(kotlin.math.abs(seedHint) + recentReplies.size + System.nanoTime().toInt().and(0x7FFF)) % pool.size]
         recentReplies.addLast(chosen)
-        while (recentReplies.size > 12) recentReplies.removeFirst()
+        while (recentReplies.size > 14) recentReplies.removeFirst()
         return chosen
     }
 
@@ -163,32 +164,35 @@ object MayaPersonaEngine {
         recentReplies.clear()
     }
 
+    private fun hasAny(text: String, vararg terms: String): Boolean =
+        terms.any { text.contains(it) }
+
     fun greeting(profile: UserProfile, wakeActive: Boolean, muted: Boolean, killed: Boolean): String {
         val voice = MayaVoices.byId(profile.voiceId)
         val tone = MayaTone.fromApi(profile.preferredTone)
         val mode = MayaMode.fromApi(profile.activeMode)
-        val name = profile.displayName.ifBlank { "Dost" }
+        val name = profile.displayName.ifBlank { "दोस्त" }
         return when {
             killed -> when (tone) {
-                MayaTone.HINGLISH_WARM -> "Sab shaant hai $name. Jab chahiye, Resume daba dena."
+                MayaTone.HINGLISH_WARM -> "सब रोक दिया है $name। जब बुलाना हो, Resume दबा देना।"
                 MayaTone.CASUAL_ENGLISH -> "Everything is paused, $name. Tap Resume whenever you're ready."
                 MayaTone.CRISP_PRO -> "Paused. Tap Resume to continue."
             }
             muted -> when (tone) {
-                MayaTone.HINGLISH_WARM -> "Mic mute hai $name — likh ke bol lo, main sun rahi hoon."
+                MayaTone.HINGLISH_WARM -> "माइक म्यूट है $name — लिखकर बोल दो, मैं यहीं हूँ।"
                 MayaTone.CASUAL_ENGLISH -> "Mic is muted, $name — type anytime or unmute to talk."
                 MayaTone.CRISP_PRO -> "Mic muted. Type a command or unmute."
             }
             wakeActive && mode == MayaMode.DRIVING ->
-                "Drive dhyan se karo $name! ${voice.name} hands-free ready hai."
+                "गाड़ी ध्यान से चलाओ $name! ${voice.name} हैंड्स-फ़्री रेडी है।"
             wakeActive && mode == MayaMode.FOCUS ->
-                "Focus mode ON hai $name. Main beech mein disturb nahi karungi, sirf zaroori baat bataungi."
+                "फ़ोकस मोड ऑन है $name। मैं बीच में परेशान नहीं करूँगी, बस ज़रूरी बात बताऊँगी।"
             wakeActive -> when (tone) {
-                MayaTone.HINGLISH_WARM -> "Haan $name, boliye! Main (${voice.name}) yahin hoon — ghar jaisa baat karo."
+                MayaTone.HINGLISH_WARM -> "हाँ जी $name, बोलो! मैं माया हूँ, आराम से घर जैसी बात करो।"
                 MayaTone.CASUAL_ENGLISH -> "Hey $name! ${voice.name} is right here — talk to me anytime."
                 MayaTone.CRISP_PRO -> "Ready, $name. Live talk or text anytime."
             }
-            else -> "Ready hoon $name! Live Talk dabao aur seedha baat karo."
+            else -> "तैयार हूँ $name! लाइव टॉक दबाओ और सीधी बात करो।"
         }
     }
 
@@ -202,7 +206,7 @@ object MayaPersonaEngine {
     ): ProposedAction {
         val tone = MayaTone.fromApi(profile.preferredTone)
         val voice = MayaVoices.byId(profile.voiceId)
-        val name = profile.displayName.ifBlank { "Dost" }
+        val name = profile.displayName.ifBlank { "दोस्त" }
         val clean = utterance.trim()
         val lower = clean.lowercase()
 
@@ -222,15 +226,15 @@ object MayaPersonaEngine {
                 )
         }
 
-        // 1. Real phone app opening ("apna mobile samjh ke")
+        // 1. Real phone app opening (supports both Devanagari Hindi & Hinglish/English)
         val openTarget = detectOpenAppTarget(lower)
         if (openTarget != null) {
-            val (pkg, friendly) = openTarget
+            val (pkg, friendlyHindi) = openTarget
             val line = pickFresh(
                 listOf(
-                    "Lo khol rahi hoon $friendly! Kuch aur kaam ho toh batana.",
-                    "Bas ek second $name, $friendly open kar diya.",
-                    "Sure! $friendly saamne aa gaya.",
+                    "लो, अभी $friendlyHindi खोल रही हूँ। कुछ और चाहिए तो बोल देना!",
+                    "एक सेकंड $name, $friendlyHindi सामने ला दिया।",
+                    "हो गया! $friendlyHindi खुल गया है।",
                 ),
             )
             return ProposedAction(
@@ -238,7 +242,7 @@ object MayaPersonaEngine {
                 type = ActionType.OPEN_APP,
                 targetApp = pkg,
                 targetRecipient = null,
-                screenSummary = "Requested to open $friendly",
+                screenSummary = "Requested to open $friendlyHindi",
                 draftText = pkg,
                 confidence = 0.96f,
                 requiresConfirmation = false,
@@ -247,22 +251,27 @@ object MayaPersonaEngine {
             )
         }
 
-        // 2. WhatsApp / messaging reply workflow
-        if (lower.contains("whatsapp") || lower.contains("reply") || lower.contains("bhej") || lower.contains("msg") || lower.contains("message")) {
+        // 2. WhatsApp / messaging reply workflow (Maya AI signature feature)
+        if (hasAny(
+                lower,
+                "whatsapp", "reply", "bhej", "msg", "message",
+                "वॉट्सऐप", "व्हाट्सएप", "व्हाट्सऐप", "वाट्सअप", "रिप्लाई", "भेज", "मैसेज", "संदेश",
+            )
+        ) {
             val sender = screenContext?.senderName
                 ?: extractNameHint(clean)
                 ?: "Arjun"
             val incomingPreview = screenContext?.visibleText?.take(140)
-                ?: "Hey, aaj shaam milne ka kya plan hai?"
+                ?: "अरे, आज शाम मिलने का क्या प्लान है?"
 
             val draft = when {
-                lower.contains("10 min") || lower.contains("late") -> when (tone) {
-                    MayaTone.HINGLISH_WARM -> "Bas 10 min mein pahunch raha hoon, traffic thoda tight hai!"
+                hasAny(lower, "10 min", "late", "लेट", "10 मिनट", "देर") -> when (tone) {
+                    MayaTone.HINGLISH_WARM -> "बस 10 मिनट में पहुँच रहा हूँ, थोड़ा ट्रैफ़िक है। पहुँचते ही कॉल करता हूँ!"
                     MayaTone.CASUAL_ENGLISH -> "Running about 10 mins late, traffic's slow. Be right there!"
                     MayaTone.CRISP_PRO -> "Running 10 minutes late due to traffic. Will arrive shortly."
                 }
-                lower.contains("mom") || lower.contains("chai") || lower.contains("ghar") -> when (tone) {
-                    MayaTone.HINGLISH_WARM -> "Haan Mom, ghar aa raha hoon thodi der mein — adrak wali chai ready rakhna please!"
+                hasAny(lower, "mom", "chai", "ghar", "मम्मी", "माँ", "चाय", "घर") -> when (tone) {
+                    MayaTone.HINGLISH_WARM -> "हाँ मम्मी, बस थोड़ी देर में घर पहुँच रहा हूँ। अदरक वाली चाय बना के रखना!"
                     MayaTone.CASUAL_ENGLISH -> "Yes Mom, heading home soon! Would love some ginger tea when I get back."
                     MayaTone.CRISP_PRO -> "Heading home shortly, Mom. Thanks!"
                 }
@@ -271,13 +280,14 @@ object MayaPersonaEngine {
                 tone == MayaTone.CRISP_PRO ->
                     "Hi $sender, thanks for your message. I'll follow up shortly."
                 else ->
-                    "Arre haan $sender, message dekh liya! Thodi der mein detail mein batata hoon, tension mat lo."
+                    "हाँ $sender, अभी तुम्हारा मैसेज देखा। बस थोड़ा फ़्री होकर आराम से बात करता हूँ!"
             }
 
             val commentary = pickFresh(
                 listOf(
-                    "Maine $sender ke liye yeh reply socha hai — dekh lo, sahi lage toh bhej doon?",
-                    "Yeh raha $sender ka draft! Kuch badalna ho toh edit kar lo warna Approve daba do.",
+                    "एक सेकंड, मैंने $sender के लिए ये रिप्लाई लिखा है। ठीक लगे तो भेज दूँ?",
+                    "सुनो, $sender को ये वाला मैसेज भेज दूँ? चाहो तो अभी थोड़ा बदल लेना।",
+                    "$sender का रिप्लाई तैयार है। बस अप्रूव दबाओ, मैं अभी भेज देती हूँ।",
                 ),
             )
 
@@ -288,7 +298,7 @@ object MayaPersonaEngine {
                 targetRecipient = sender,
                 screenSummary = "WhatsApp · $sender: \"$incomingPreview\"",
                 draftText = draft,
-                confidence = 0.92f,
+                confidence = 0.93f,
                 requiresConfirmation = true,
                 matchedMemories = memoryHints,
                 mayaCommentary = commentary,
@@ -296,13 +306,18 @@ object MayaPersonaEngine {
         }
 
         // 3. YouTube / Media control workflow
-        if (lower.contains("youtube") || lower.contains("pause") || lower.contains("resume") || lower.contains("video") || lower.contains("music")) {
-            val isPause = lower.contains("pause") || lower.contains("stop") || lower.contains("rok")
+        if (hasAny(
+                lower,
+                "youtube", "pause", "resume", "video", "music",
+                "यूट्यूब", "पॉज़", "रोक", "बंद कर", "चला", "वीडियो", "गाना", "म्यूज़िक",
+            )
+        ) {
+            val isPause = hasAny(lower, "pause", "stop", "rok", "पॉज़", "रोक", "बंद")
             val commandLabel = if (isPause) "Pause playback" else "Resume playback"
             val commentary = if (isPause) {
-                "YouTube pause kar doon? Ek tap mein rok deti hoon."
+                "ठीक है, वीडियो पॉज़ कर दूँ?"
             } else {
-                "Chalo playback wapas chala deti hoon?"
+                "चलो, वीडियो फिर से चला दूँ?"
             }
             return ProposedAction(
                 id = UUID.randomUUID().toString(),
@@ -319,15 +334,15 @@ object MayaPersonaEngine {
         }
 
         // 4. Save memory workflow
-        if (lower.contains("remember") || lower.contains("yaad") || lower.contains("save note") || lower.contains("note this")) {
+        if (hasAny(lower, "remember", "yaad", "save note", "note this", "याद", "नोट", "ध्यान रख")) {
             val cleanedNote = clean
-                .replace(Regex("(?i)(maya,?\\s*)?(remember|yaad rakhna|yaad rakh|save note|note this)\\s*(that|ki)?\\s*"), "")
+                .replace(Regex("(?i)(maya,?\\s*|माया,?\\s*)?(remember|yaad rakhna|yaad rakh|save note|note this|याद रखना|याद रख|ध्यान रखना|नोट कर लो)\\s*(that|ki|कि)?\\s*"), "")
                 .trim()
                 .ifBlank { clean }
             val commentary = pickFresh(
                 listOf(
-                    "Pakka yaad rakh liya $name! Ab se dhyan rakhungi: \"$cleanedNote\"",
-                    "Dil pe likh liya yaar — \"$cleanedNote\". Jab chahiye yaad dila doongi.",
+                    "पक्का याद रख लिया $name! आगे से ध्यान रखूँगी: \"$cleanedNote\"।",
+                    "ठीक है, दिल पे लिख लिया। जब चाहिए तब याद दिला दूँगी।",
                 ),
             )
             return ProposedAction(
@@ -345,10 +360,10 @@ object MayaPersonaEngine {
         }
 
         // 5. Screen summary workflow
-        if (lower.contains("screen") || lower.contains("kya chal") || lower.contains("summarize") || lower.contains("read this")) {
+        if (hasAny(lower, "screen", "kya chal", "summarize", "read this", "स्क्रीन", "क्या चल", "पढ़ के बता")) {
             val summary = screenContext?.let {
-                "${it.appLabel} khula hai (${it.capturedVia}): \"${it.visibleText.take(180)}\""
-            } ?: "Abhi mujhe screen share nahi hui hai $name! Rules tab se Screen Context on karo, phir main sab padh ke bata doongi."
+                "अभी ${it.appLabel} खुला है। उस पर लिखा है: \"${it.visibleText.take(160)}\""
+            } ?: "अभी मुझे तुम्हारी स्क्रीन नहीं दिख रही है $name। Rules टैब में जाकर स्क्रीन कॉन्टेक्स्ट ऑन कर दो, फिर सब पढ़कर बता दूँगी।"
             return ProposedAction(
                 id = UUID.randomUUID().toString(),
                 type = ActionType.SUMMARIZE_SCREEN,
@@ -363,7 +378,7 @@ object MayaPersonaEngine {
             )
         }
 
-        // 6. Natural family-member conversation (ZERO repeating template!)
+        // 6. Natural family-member / Maya AI voice conversation
         val reply = craftNaturalFamilyReply(
             clean = clean,
             lower = lower,
@@ -380,9 +395,9 @@ object MayaPersonaEngine {
             type = ActionType.GENERAL_CHAT,
             targetApp = "maya",
             targetRecipient = null,
-            screenSummary = "Natural conversation with ${voice.name}",
+            screenSummary = "Natural Hindi conversation with ${voice.name}",
             draftText = reply,
-            confidence = 0.90f,
+            confidence = 0.92f,
             requiresConfirmation = false,
             matchedMemories = memoryHints,
             mayaCommentary = reply,
@@ -401,210 +416,244 @@ object MayaPersonaEngine {
     ): String {
         val hour = device?.hourOfDay ?: 12
 
-        // Time / Date / Day awareness (real device clock!)
-        if (lower.contains("time") || lower.contains("kitne baje") || lower.contains("samay")) {
-            val t = device?.timeText ?: "abhi"
+        // Time awareness (real device clock)
+        if (hasAny(lower, "time", "kitne baje", "samay", "टाइम", "कितने बजे", "समय", "वक्त", "बज रहे")) {
+            val t = device?.timeText ?: "अभी"
             val extra = when {
-                hour >= 23 || hour < 5 -> " Itni raat ho gayi hai $name, thoda so jaoge toh subah fresh uthoge!"
-                hour in 12..14 -> " Lunch ka time hai, khana khaya?"
-                hour in 17..19 -> " Shaam ho gayi — ek cup chai toh banti hai!"
-                else -> " Batao abhi kya plan hai?"
+                hour >= 23 || hour < 5 -> " इतनी रात हो गई है $name, अब थोड़ा सो भी जाओ ना।"
+                hour in 12..14 -> " दोपहर का टाइम हो गया, खाना खाया?"
+                hour in 17..19 -> " शाम हो गई, एक कप गरम चाय तो बनती है।"
+                else -> " बताओ, अभी क्या करने का प्लान है?"
             }
-            return "Abhi $t ho rahe hain.$extra"
+            return "अभी $t हो रहे हैं।$extra"
         }
 
-        if (lower.contains("date") || lower.contains("tarikh") || lower.contains("kya din") || lower.contains("today")) {
-            val d = device?.let { "${it.dayOfWeek}, ${it.dateText}" } ?: "aaj"
-            return "Aaj $d hai $name. Umeed hai aaj ka din tumhare liye bahut acha jaye!"
+        // Date / Day awareness
+        if (hasAny(lower, "date", "tarikh", "kya din", "today", "तारीख", "आज क्या दिन", "डेट", "कौन सा दिन")) {
+            val d = device?.let { "${it.dayOfWeek}, ${it.dateText}" } ?: "आज"
+            return "आज $d है $name। दुआ करती हूँ आज का दिन तुम्हारे लिए एकदम बढ़िया जाए!"
         }
 
-        // Battery awareness (real device battery!)
-        if (lower.contains("battery") || lower.contains("charge") || lower.contains("charging")) {
+        // Battery awareness (real device battery)
+        if (hasAny(lower, "battery", "charge", "charging", "बैटरी", "चार्ज", "चार्जिंग")) {
             val pct = device?.batteryPercent
             return if (pct != null) {
                 when {
-                    device.isCharging -> "Phone abhi $pct% pe hai aur charge ho raha hai. Mast, tension free raho!"
-                    pct <= 20 -> "Arre $name, battery sirf $pct% bachi hai! Charge pe laga lo warna phone beech mein band ho jayega."
-                    else -> "Battery $pct% hai — abhi kaafi time chal jayega, aaram se use karo."
+                    device.isCharging -> "अरे बढ़िया, फ़ोन अभी $pct प्रतिशत पर है और चार्ज हो रहा है।"
+                    pct <= 20 -> "सुनो $name, बैटरी सिर्फ़ $pct प्रतिशत बची है! जल्दी चार्जर लगा लो, वरना फ़ोन बंद हो जाएगा।"
+                    else -> "अभी बैटरी $pct प्रतिशत है, आराम से चल जाएगी। चिंता मत करो!"
                 }
             } else {
-                "Battery level abhi read nahi ho pa raha, par settings check kar sakte ho."
+                "अभी बैटरी लेवल दिख नहीं रहा है, एक बार ऊपर स्टेटस बार में देख लो ना।"
             }
         }
 
-        // Identity ("tum kaun ho", "who are you")
-        if (lower.contains("kaun ho") || lower.contains("who are you") || lower.contains("apna naam") || lower.contains("intro") || lower.contains("what is your name")) {
+        // Identity ("tum kaun ho", "तुम कौन हो")
+        if (hasAny(
+                lower,
+                "kaun ho", "who are you", "apna naam", "intro", "what is your name",
+                "कौन हो", "तुम्हारा नाम", "अपना नाम", "क्या नाम है",
+            )
+        ) {
             return pickFresh(
                 listOf(
-                    "Main Maya hoon — abhi $voiceName ($voiceRole) ki aawaaz mein! Sirf app nahi, mujhe apne ghar ka hi ek smart member samjho jo tumhare kaam aur mood dono ka khayal rakhe.",
-                    "Arre bhool gaye? Main tumhari Maya hoon! Abhi $voiceName banke baat kar rahi hoon — seedhi baat bolti hoon, tumhara phone samajhti hoon aur hamesha saath rehti hoon.",
-                    "Mera naam Maya hai $name. Ek AI hoon, par dil se bilkul family wali dost — jo tumhein sunne, samajhne aur har kaam aasaan banane ke liye yahin hai.",
+                    "अरे, मैं माया हूँ! अभी $voiceName वाली आवाज़ में बोल रही हूँ। मुझे बस ऐप मत समझो, घर के एक स्मार्ट दोस्त की तरह काम करवाओ।",
+                    "भूल गए क्या? मैं तुम्हारी माया हूँ, $voiceRole। तुम्हारे वॉट्सऐप मैसेज संभालना हो या दिल की बात करनी हो, मैं यहीं हूँ।",
+                    "मेरा नाम माया है $name। मैं ए आई ज़रूर हूँ, पर बात बिल्कुल अपनेपन से करती हूँ। बताओ, आज क्या मदद करूँ?",
                 ),
             )
         }
 
-        // "How are you" / "kaisi ho" / "kya haal"
-        if (lower.contains("how are you") || lower.contains("kaisi ho") || lower.contains("kaise ho") || lower.contains("kya haal") || lower.contains("theek ho")) {
+        // "How are you" / "कैसे हो" / "कैसी हो"
+        if (hasAny(
+                lower,
+                "how are you", "kaisi ho", "kaise ho", "kya haal", "theek ho",
+                "कैसी हो", "कैसे हो", "क्या हाल", "ठीक हो", "सब बढ़िया",
+            )
+        ) {
             return pickFresh(
                 listOf(
-                    "Main bilkul mast hoon $name! Bas tumhara wait hi kar rahi thi. Tum batao, aaj ka din kaisa ja raha hai?",
-                    "Ekdum badhiya yaar! Jab tum baat karte ho toh mujhe aur acha lagta hai. Tumhara mood kaisa hai aaj?",
-                    "Main fit hoon! Par sach kahoon toh mujhe tumhari zyada chinta hai — sab theek chal raha hai na?",
+                    "मैं तो एकदम बढ़िया हूँ $name! बस तुम्हारी ही आवाज़ सुनने का इंतज़ार था। तुम बताओ, कैसा चल रहा है सब?",
+                    "एकदम मस्त! तुमसे बात करके और अच्छा लग रहा है। आज तुम्हारा मूड कैसा है?",
+                    "मैं ठीक हूँ, पर मुझे तुम्हारी फ़िक्र ज़्यादा रहती है। खाना-पीना टाइम से हुआ या नहीं?",
                 ),
             )
         }
 
-        // Greetings ("hi", "hello", "hey", "namaste", "good morning/night")
-        val isPureGreeting = Regex("^(hi+|hlo|hello+|hey+|heyy+|namaste|hii|yo|sup|good\\s+(morning|evening|afternoon|night))\\b[!.?\\s]*$", RegexOption.IGNORE_CASE).matches(clean)
+        // Greetings ("hi", "hello", "नमस्ते", "हैलो", "गुड मॉर्निंग")
+        val isPureGreeting = Regex(
+            "^(hi+|hlo|hello+|hey+|heyy+|namaste|hii|yo|sup|good\\s+(morning|evening|afternoon|night)|हाय|हेलो|हैलो|नमस्ते|सुनो|माया|ओये)\\b[!.?।\\s]*$",
+            RegexOption.IGNORE_CASE,
+        ).matches(clean)
         if (isPureGreeting) {
             return when {
-                lower.contains("morning") -> pickFresh(
+                hasAny(lower, "morning", "सुप्रभात", "मॉर्निंग") -> pickFresh(
                     listOf(
-                        "Good morning $name! Uth gaye? Ek glass paani pi lo, aaj ka din tumhara hai!",
-                        "Subah-subah pyaara sa hello! Chai ya coffee mil gayi ya abhi neend mein ho?",
+                        "गुड मॉर्निंग $name! उठ गए? पहले एक गिलास पानी पी लो, फिर दिन शुरू करते हैं।",
+                        "अरे सुबह-सुबह प्यारा सा हैलो! चाय मिल गई या अभी आँख ही नहीं खुली?",
                     ),
                 )
-                lower.contains("night") -> pickFresh(
+                hasAny(lower, "night", "शुभ रात्रि", "नाइट") -> pickFresh(
                     listOf(
-                        "Good night $name! Phone side mein rakh dena aur chain se sona. Kal phir baat karenge.",
-                        "Sweet dreams yaar! Aaj bahut achha kiya, ab aaram karo.",
+                        "गुड नाइट $name! अब फ़ोन साइड में रख दो और चैन से सो जाओ। कल मिलते हैं!",
+                        "अच्छे से सोना यार! आज का दिन बढ़िया था, अब पूरा आराम करो।",
                     ),
                 )
                 hour >= 22 || hour < 5 -> pickFresh(
                     listOf(
-                        "Hey $name! Itni raat ko jaag rahe ho? Sab theek hai na ya bas neend nahi aa rahi?",
-                        "Arre hello! Main yahin hoon — batao raat ke is waqt kya soch rahe ho?",
+                        "अरे $name, इतनी रात को जाग रहे हो? सब ठीक है ना, या बस नींद नहीं आ रही?",
+                        "हाँ बोलो! मैं जाग ही रही हूँ तुम्हारे लिए। क्या चल रहा है दिमाग में?",
                     ),
                 )
                 else -> pickFresh(
                     listOf(
-                        "Hey $name! Aaj kaise yaad kiya? Sab badhiya?",
-                        "Haan ji, bolo! Main yahin baithi thi — kya chal raha hai dimaag mein?",
-                        "Arre hello dost! Sunao aaj koi mast baat hui kya?",
-                        "Hii $name! Badi khushi hui tumse baat karke. Bolo kya kaam hai ya bas gup-shup karni hai?",
+                        "हाँ जी, बोलो $name! आज कैसे याद किया?",
+                        "अरे हैलो! मैं यहीं थी। बताओ, कोई काम है या बस थोड़ी गपशप करनी है?",
+                        "हे $name! सुनकर अच्छा लगा। बोलो, क्या चल रहा है आज?",
+                        "हाँ सुनो, मैं बिल्कुल रेडी हूँ! वॉट्सऐप देखना है या बस बात करनी है?",
                     ),
                 )
             }
         }
 
-        // "Kya kar rahi ho" / "what are you doing"
-        if (lower.contains("kya kar rahi") || lower.contains("what are you doing") || lower.contains("busy")) {
+        // "क्या कर रही हो" / "what are you doing"
+        if (hasAny(lower, "kya kar rahi", "what are you doing", "busy", "क्या कर रही", "बिज़ी", "व्यस्त")) {
             return pickFresh(
                 listOf(
-                    "Kuch khaas nahi $name, bas tumhari baatein sunne ka wait kar rahi thi. Tum batao, kya kar rahe ho?",
-                    "Thoda tumhare phone pe nazar rakhe thi ki koi zaroori message na chhoot jaye! Ab full free hoon — bolo.",
-                    "Apna dimaag fresh rakh rahi thi! Kaho aaj koi naya kaam ya idea hai kya?",
+                    "कुछ ख़ास नहीं $name, बस तुम्हारे फ़ोन पर नज़र रखी थी कि कोई ज़रूरी मैसेज न छूट जाए। अब फ़्री हूँ, बोलो!",
+                    "तुम्हारा ही इंतज़ार कर रही थी। तुम बताओ, आज कुछ नया प्लान है क्या?",
+                    "बिल्कुल फ़्री हूँ तुम्हारे लिए! बताओ, अभी किस काम में हाथ बटाऊँ?",
                 ),
             )
         }
 
-        // Care, emotions, tiredness, stress, sadness
-        if (lower.contains("tired") || lower.contains("thak") || lower.contains("stress") || lower.contains("sad") || lower.contains("bura lag") || lower.contains("tension") || lower.contains("akela") || lower.contains("depress")) {
+        // Emotions, tiredness, stress, sadness
+        if (hasAny(
+                lower,
+                "tired", "thak", "stress", "sad", "bura lag", "tension", "akela", "depress",
+                "थक", "तनाव", "टेंशन", "उदास", "बुरा लग", "अकेला", "परेशान", "नींद",
+            )
+        ) {
             return pickFresh(
                 listOf(
-                    "Arre $name, idhar aao, thodi gehri saans lo. Sab kuch ek saath dimaag pe mat rakho — jo mann mein hai seedha mujhse bol do, halka lagne lagega.",
-                    "Mujhe pata hai kabhi-kabhi sab heavy lagta hai. Par meri maano toh pehle 5 minute aankh band karke paani pi lo — baaki mushkilein hum dono milke suljha lenge.",
-                    "Sach boloon? Tum jitna soch rahe ho, usse kahin zyada strong ho. Abhi chinta thodi side rakho — bolo kis baat ne pareshan kiya hai?",
+                    "अरे $name, ज़रा गहरी साँस लो और सब कुछ एक साथ दिमाग पर मत रखो। जो मन में है मुझे बोल दो, हल्का लगेगा।",
+                    "समझ सकती हूँ, कभी-कभी बहुत भारी लगता है। पाँच मिनट आँखें बंद करके पानी पी लो, बाकी मैं हूँ ना।",
+                    "सच बताऊँ? तुम जितना सोचते हो, उससे कहीं ज़्यादा मज़बूत हो। बताओ किस बात ने परेशान किया है?",
                 ),
             )
         }
 
         // Gratitude / Love / Compliments
-        if (lower.contains("thank") || lower.contains("shukriya") || lower.contains("love you") || lower.contains("achhi ho") || lower.contains("smart") || lower.contains("pyari")) {
+        if (hasAny(
+                lower,
+                "thank", "shukriya", "love you", "achhi ho", "smart", "pyari",
+                "थैंक", "शुक्रिया", "धन्यवाद", "अच्छी हो", "प्यारी हो", "बढ़िया हो",
+            )
+        ) {
             return pickFresh(
                 listOf(
-                    "Arre apno ko thank you nahi bolte $name! Mujhe toh khushi hoti hai tumhari madad karke.",
-                    "Aww, dil khush kar diya tumne! Hamesha aise hi haste rehna, main hamesha tumhare saath hoon.",
-                    "Bas itna hi pyaar kaafi hai mere liye! Jab bhi zaroorat ho, ek aawaaz de dena.",
+                    "अरे अपनों को थैंक यू नहीं बोलते $name! मुझे तो ख़ुशी होती है तुम्हारी मदद करके।",
+                    "हाय, इतना प्यार! बस ऐसे ही खुश रहा करो, मैं हमेशा साथ हूँ।",
+                    "अच्छा लगा सुनकर! जब भी ज़रूरत हो, बस एक आवाज़ दे देना।",
                 ),
             )
         }
 
-        // Food / Chai / Coffee / Sleep
-        if (lower.contains("khana") || lower.contains("dinner") || lower.contains("lunch") || lower.contains("chai") || lower.contains("coffee") || lower.contains("bhook")) {
-            val chaiNote = memories.firstOrNull { it.content.lowercase().contains("chai") }?.content
-            return if (chaiNote != null && lower.contains("chai")) {
-                "Mujhe yaad hai — \"$chaiNote\". Seedhi baat kahoon toh adrak wali garma-garam chai se better kuch nahi hota!"
+        // Food / Chai / Coffee
+        if (hasAny(lower, "khana", "dinner", "lunch", "chai", "coffee", "bhook", "खाना", "डिनर", "लंच", "चाय", "कॉफ़ी", "भूख")) {
+            val chaiNote = memories.firstOrNull { it.content.lowercase().contains("chai") || it.content.contains("चाय") }?.content
+            return if (chaiNote != null && hasAny(lower, "chai", "चाय")) {
+                "मुझे याद है तुम्हारी पसंद! सच कहूँ तो अदरक वाली गरम चाय से बढ़िया कुछ नहीं होता।"
             } else {
                 pickFresh(
                     listOf(
-                        "Time pe khana bahut zaroori hai $name! Kaam baad mein bhi ho jayega, pehle pet bhar ke kuch acha kha lo.",
-                        "Meri salah maano toh ek warm cup chai ya paani lo aur thoda stretch karo — dimaag instantly fresh ho jayega!",
+                        "टाइम से खाना बहुत ज़रूरी है $name। काम थोड़ा रुक सकता है, पहले पेट भरके कुछ अच्छा खा लो।",
+                        "मेरी मानो तो अभी एक कप गरम चाय या पानी लो, मूड तुरंत फ़्रेश हो जाएगा!",
                     ),
                 )
             }
         }
 
         // Jokes / Fun / Bored
-        if (lower.contains("joke") || lower.contains("hasao") || lower.contains("bore") || lower.contains("bored") || lower.contains("funny")) {
+        if (hasAny(lower, "joke", "hasao", "bore", "bored", "funny", "जोक", "हँसा", "हंसा", "बोर", "मज़ाक", "चुटकुला")) {
             return pickFresh(
                 listOf(
-                    "Ek suno: Teacher — \"Battery full hone par bhi phone charge kyun karte ho?\" Student — \"Bharosa naam ki koi cheez nahi hai sir, kab dhoka de de!\" 😄",
-                    "Bore ho rahe ho? Chalo ek sawaal — agar tumhein ek din ke liye bilkul tension-free chhutti mile, toh sabse pehle kya karoge?",
-                    "Meri maano toh phone ki gallery mein koi purani funny photo dekho, ya bolo main YouTube pe koi mast comedy clip khol doon!",
+                    "एक सुनो: टीचर ने पूछा, बैटरी फ़ुल होने पर भी फ़ोन चार्ज क्यों करते हो? स्टूडेंट बोला, सर भरोसा किसी का नहीं, कब धोखा दे दे!",
+                    "बोर हो रहे हो? चलो बताओ, अगर कल एक दिन की पूरी छुट्टी मिल जाए तो सबसे पहले क्या करोगे?",
+                    "बोलो तो यूट्यूब पर कोई बढ़िया कॉमेडी क्लिप खोल दूँ? थोड़ा मूड लाइट हो जाएगा!",
                 ),
             )
         }
 
-        // Advice / Opinion ("kya karun", "batao", "salah", "suggest", "soch")
-        if (lower.contains("kya karu") || lower.contains("what should i") || lower.contains("advice") || lower.contains("salah") || lower.contains("idea") || lower.contains("suggest")) {
+        // Advice / Opinion ("क्या करूँ", "सलाह")
+        if (hasAny(lower, "kya karu", "what should i", "advice", "salah", "idea", "suggest", "क्या करूँ", "क्या करूं", "सलाह", "आइडिया", "बताओ")) {
             return pickFresh(
                 listOf(
-                    "Seedhi baat kahoon $name? Jo kaam sabse chhota aur zaroori hai, pehle use nipta lo — momentum ban jata hai. Phir bada kaam bhi aasaan lagega!",
-                    "Agar meri raay poochho toh dimaag shaant rakhke do options likho. Dil jo bole aur dimaag jo sahi kahe, uske beech wala raasta hamesha best hota hai.",
+                    "सीधी बात कहूँ $name? सबसे छोटा और ज़रूरी काम पहले निपटा लो, अपने आप कॉन्फ़िडेंस आ जाएगा।",
+                    "मेरी राय मानो तो दो मिनट शांत होकर सोचो। दिल और दिमाग दोनों जहाँ हाँ बोलें, वही रास्ता बेस्ट है।",
                 ),
             )
         }
 
-        // Rich, genuinely conversational, non-repeating fallback speaking her own mind!
+        // Short, natural, non-repeating conversational replies speaking her own mind
         return when (tone) {
             MayaTone.CASUAL_ENGLISH -> pickFresh(
                 listOf(
-                    "I hear you, $name! Tell me a little more about that — I'm genuinely curious what you're thinking.",
+                    "I hear you, $name! Tell me a little more — I'm genuinely curious what you're thinking.",
                     "Honestly, that's interesting. How do you feel about it right now?",
-                    "Fair point! If you want my honest take, I'd say keep it simple and go with what feels right to you.",
-                    "I'm listening closely — want to talk it through or should I help you get something done on your phone?",
+                    "Fair point! If you want my honest take, keep it simple and go with what feels right.",
+                    "I'm listening closely — want to talk it through or should I handle something on your phone?",
                 ),
             )
             MayaTone.CRISP_PRO -> pickFresh(
                 listOf(
                     "Got it, $name. Share a bit more context so I can help properly.",
-                    "Understood. Would you like my quick take or should I open an app / draft a reply?",
+                    "Understood. Want my quick take, or should I open an app or draft a reply?",
                 ),
             )
             MayaTone.HINGLISH_WARM -> pickFresh(
                 listOf(
-                    "Sunn ke acha laga $name! Thoda aur batao na, iske baare mein tum kya soch rahe ho?",
-                    "Sach boloon toh yeh kaafi interesting baat hai! Tumhara dil kya keh raha hai is baare mein?",
-                    "Hmm, samajh rahi hoon main. Waise agar meri salah lo toh zyada load mat lo — aaram se decide karte hain.",
-                    "Main dhyan se sun rahi hoon yaar! Ispe aur gup-shup karni hai ya phone pe koi kaam niptana hai?",
-                    "Ekdum sahi bola! Batao iske aage kya plan hai — main apna opinion dene ke liye ready hoon.",
-                    "Oho, badhiya baat chhedi! Main toh kehti hoon khul ke batao jo bhi dimaag mein chal raha ho.",
-                    "Meri maano toh pehle isko shanti se sochte hain. Tumhein ismein sabse zaroori cheez kya lagti hai?",
-                    "Haan $name, samjhi! Aur agar koi app kholna ho, message bhejna ho, ya kuch yaad rakhwana ho toh woh bhi bol dena.",
+                    "अच्छा, समझ गई $name! थोड़ा और बताओ ना, तुम क्या सोच रहे हो इस बारे में?",
+                    "सच कहूँ तो ये बात काफ़ी दिलचस्प है। तुम्हारा दिल क्या कहता है?",
+                    "हम्म, सुन रही हूँ मैं। ज़्यादा टेंशन मत लो, आराम से साथ में तय करते हैं।",
+                    "ओहो, बढ़िया बात बोली! खुलकर बताओ जो भी दिमाग में चल रहा है।",
+                    "एकदम सही! अब बताओ, इस पर आगे क्या करना चाहते हो?",
+                    "मैं पूरा ध्यान से सुन रही हूँ यार। इस पर और बात करनी है, या फ़ोन का कोई काम कर दूँ?",
+                    "मेरी मानो तो पहले शांत होकर सोचते हैं। तुम्हें इसमें सबसे ज़रूरी क्या लग रहा है?",
+                    "ठीक है $name, समझ आ गया! और अगर कोई ऐप खोलना हो या वॉट्सऐप रिप्लाई भेजना हो, तो बस बोल देना।",
                 ),
             )
         }
     }
 
     private fun detectOpenAppTarget(lower: String): Pair<String, String>? {
-        val wantsOpen = lower.contains("open ") || lower.contains("khol") || lower.contains("launch ") || lower.contains("chala do")
+        val wantsOpen = hasAny(lower, "open ", "khol", "launch ", "chala do", "खोल", "ओपन", "चालू कर")
         if (!wantsOpen) return null
         return when {
-            lower.contains("whatsapp") -> "com.whatsapp" to "WhatsApp"
-            lower.contains("youtube") -> "com.google.android.youtube" to "YouTube"
-            lower.contains("instagram") -> "com.instagram.android" to "Instagram"
-            lower.contains("chrome") || lower.contains("browser") -> "com.android.chrome" to "Chrome"
-            lower.contains("setting") -> "settings" to "Settings"
-            lower.contains("camera") || lower.contains("photo") -> "camera" to "Camera"
-            lower.contains("dialer") || lower.contains("phone") || lower.contains("call") -> "dialer" to "Phone"
-            lower.contains("alarm") || lower.contains("clock") -> "alarm" to "Clock & Alarms"
+            hasAny(lower, "whatsapp", "वॉट्सऐप", "व्हाट्सएप", "व्हाट्सऐप", "वाट्सअप") -> "com.whatsapp" to "वॉट्सऐप"
+            hasAny(lower, "youtube", "यूट्यूब") -> "com.google.android.youtube" to "यूट्यूब"
+            hasAny(lower, "instagram", "इंस्टाग्राम") -> "com.instagram.android" to "इंस्टाग्राम"
+            hasAny(lower, "chrome", "browser", "क्रोम", "ब्राउज़र") -> "com.android.chrome" to "क्रोम"
+            hasAny(lower, "setting", "सेटिंग") -> "settings" to "सेटिंग्स"
+            hasAny(lower, "camera", "photo", "कैमरा", "फ़ोटो") -> "camera" to "कैमरा"
+            hasAny(lower, "dialer", "phone", "call", "फ़ोन", "डायलर", "कॉल") -> "dialer" to "फ़ोन"
+            hasAny(lower, "alarm", "clock", "अलार्म", "घड़ी") -> "alarm" to "अलार्म"
             else -> null
         }
     }
 
     private fun extractNameHint(text: String): String? {
         val ignored = setOf("whatsapp", "youtube", "maya", "message", "reply", "this", "that")
+        val lower = text.lowercase()
+        when {
+            lower.contains("मम्मी") || lower.contains("माँ") || Regex("(?i)\\bmom\\b").containsMatchIn(text) -> return "Mom"
+            lower.contains("पापा") || lower.contains("पिता") || Regex("(?i)\\bdad\\b").containsMatchIn(text) -> return "Dad"
+            lower.contains("अर्जुन") -> return "Arjun"
+            lower.contains("प्रिया") -> return "Priya"
+            lower.contains("रोहित") -> return "Rohit"
+            lower.contains("नेहा") -> return "Neha"
+            lower.contains("बॉस") -> return "Boss"
+        }
         val knownMatch = Regex("(?i)\\b(mom|dad|arjun|priya|rohit|neha|boss)\\b").find(text)?.groupValues?.getOrNull(1)
         if (!knownMatch.isNullOrBlank()) {
             return knownMatch.replaceFirstChar { it.uppercase() }

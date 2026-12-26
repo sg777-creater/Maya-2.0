@@ -55,7 +55,7 @@ Deno.serve(async (req: Request) => {
     const memoryCount = memories?.length ?? 0;
     const draft = preferredTone === "casual_english"
       ? `Hey! Saw your message ("${incomingMessage.slice(0, 60)}"). On it—will ping you back in a few mins!`
-      : `Arre haan, dekh liya tera message! Thodi der mein detail mein batata hoon, chill kar.`;
+      : `हाँ, अभी तुम्हारा मैसेज देखा। थोड़ा फ़्री होकर आराम से बात करता हूँ!`;
 
     return new Response(
       JSON.stringify({
