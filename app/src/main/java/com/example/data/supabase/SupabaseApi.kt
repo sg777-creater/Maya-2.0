@@ -86,6 +86,11 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String,
     ): Response<ResponseBody>
 
+    @GET("auth/v1/settings")
+    suspend fun authSettings(
+        @Header("apikey") apiKey: String,
+    ): Response<ResponseBody>
+
     @POST("auth/v1/signup")
     suspend fun signUp(
         @Header("apikey") apiKey: String,
@@ -117,6 +122,7 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Header("Prefer") prefer: String = "resolution=merge-duplicates",
+        @Query("on_conflict") onConflict: String = "id",
         @Body profile: UserProfile,
     ): Response<ResponseBody>
 

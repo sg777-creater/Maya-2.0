@@ -4,14 +4,20 @@ import com.example.BuildConfig
 
 /**
  * Reads Supabase configuration exclusively from BuildConfig (populated via .env / AI Studio Secrets).
- * Never hardcode keys or service_role credentials in Kotlin source code.
+ * Never hardcode API keys or service_role credentials in Kotlin source code.
  */
 object SupabaseConfig {
+    internal fun normalizeUrl(raw: String): String =
+        raw.trim().removeSurrounding("\"").removeSurrounding("'").trimEnd('/')
+
+    internal fun normalizeKey(raw: String): String =
+        raw.trim().removeSurrounding("\"").removeSurrounding("'")
+
     val supabaseUrl: String
-        get() = runCatching { BuildConfig.SUPABASE_URL.trim().trimEnd('/') }.getOrDefault("")
+        get() = runCatching { normalizeUrl(BuildConfig.SUPABASE_URL) }.getOrDefault("")
 
     val publishableKey: String
-        get() = runCatching { BuildConfig.SUPABASE_PUBLISHABLE_KEY.trim() }.getOrDefault("")
+        get() = runCatching { normalizeKey(BuildConfig.SUPABASE_PUBLISHABLE_KEY) }.getOrDefault("")
 
     val isUrlValid: Boolean
         get() = supabaseUrl.startsWith("https://") &&
@@ -26,13 +32,13 @@ object SupabaseConfig {
         get() = isUrlValid && isKeyConfigured
 
     fun maskedKeyHint(): String = when {
-        !isKeyConfigured -> "Not set in Secrets panel"
+        !isKeyConfigured -> "Set SUPABASE_PUBLISHABLE_KEY in Secrets"
         publishableKey.length <= 14 -> "Configured"
         else -> "${publishableKey.take(14)}••••"
     }
 
     fun sanitizedUrlHint(): String = when {
-        !isUrlValid -> "Add SUPABASE_URL in AI Studio Secrets"
+        !isUrlValid -> "Set SUPABASE_URL in AI Studio Secrets"
         else -> supabaseUrl
     }
 }

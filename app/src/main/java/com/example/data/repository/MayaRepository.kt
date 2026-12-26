@@ -433,16 +433,18 @@ class DefaultMayaRepository(
         )
 
         runCatching {
-            val response = api.healthCheck(SupabaseConfig.publishableKey)
+            val response = api.authSettings(SupabaseConfig.publishableKey)
+                .takeIf { it.isSuccessful }
+                ?: api.healthCheck(SupabaseConfig.publishableKey)
             if (response.isSuccessful) {
                 SupabaseStatus(
                     urlConfigured = true,
                     keyConfigured = true,
                     modeLabel = if (bearerHeader() != null) "Supabase Live" else "Connected · Sign In",
                     lastSyncMessage = if (bearerHeader() != null) {
-                        "PostgREST & RLS session active! Ready to sync all 4 tables."
+                        "Connected to Supabase & RLS session active! Tap Sync Now anytime."
                     } else {
-                        "PostgREST reachable! Sign in below to activate owner-only RLS sync."
+                        "Connected to Supabase! Sign in above to activate owner-only RLS sync."
                     },
                 )
             } else {
@@ -450,7 +452,7 @@ class DefaultMayaRepository(
                     urlConfigured = true,
                     keyConfigured = true,
                     modeLabel = "Auth Check (${response.code()})",
-                    lastSyncMessage = "Endpoint reached (HTTP ${response.code()}). Apply SQL migration & sign in for RLS access.",
+                    lastSyncMessage = "Endpoint reached (HTTP ${response.code()}). Verify publishable key & SQL migration.",
                 )
             }
         }.getOrElse { err ->
@@ -462,6 +464,10 @@ class DefaultMayaRepository(
             )
         }
     }
+
+    private fun ensureUuid(raw: String): String =
+        runCatching { UUID.fromString(raw).toString() }
+            .getOrElse { UUID.nameUUIDFromBytes("maya:$raw".toByteArray(Charsets.UTF_8)).toString() }
 
     override suspend fun syncWithSupabase(): SupabaseStatus = withContext(Dispatchers.IO) {
         val api = supabaseApi
@@ -481,7 +487,38 @@ class DefaultMayaRepository(
 
         runCatching {
             val localProfile = profileFlow.first().copy(id = uid)
-            api.upsertProfile(SupabaseConfig.publishableKey, bearer, profile = localProfile)
+            val profileRes = api.upsertProfile(SupabaseConfig.publishableKey, bearer, profile = localProfile)
+            if (!profileRes.isSuccessful) {
+                return@withContext SupabaseStatus(
+                    urlConfigured = true,
+                    keyConfigured = true,
+                    modeLabel = "Migration Needed (${profileRes.code()})",
+                    lastSyncMessage = "Run supabase/migrations/20261225000000_maya_schema.sql in Supabase SQL Editor first.",
+                )
+            }
+
+            // Push local rules, notes, and logs using deterministic UUIDs so PostgREST uuid columns accept them cleanly.
+            rulesFlow.first().forEach { rule ->
+                api.upsertRule(
+                    SupabaseConfig.publishableKey,
+                    bearer,
+                    rule = rule.copy(id = ensureUuid(rule.id), userId = uid),
+                )
+            }
+            memoriesFlow.first().forEach { note ->
+                api.upsertMemoryNote(
+                    SupabaseConfig.publishableKey,
+                    bearer,
+                    note = note.copy(id = ensureUuid(note.id), userId = uid),
+                )
+            }
+            logsFlow.first().take(25).forEach { log ->
+                api.insertActionLog(
+                    SupabaseConfig.publishableKey,
+                    bearer,
+                    log = log.copy(id = ensureUuid(log.id), userId = uid),
+                )
+            }
 
             val remoteProfiles = api.getProfiles(SupabaseConfig.publishableKey, bearer).body()
             val remoteRules = api.getAutomationRules(SupabaseConfig.publishableKey, bearer).body()
@@ -527,21 +564,21 @@ class DefaultMayaRepository(
 
     private fun defaultRules() = listOf(
         AutomationRule(
-            id = "rule-whatsapp-arjun",
+            id = ensureUuid("rule-whatsapp-arjun"),
             appPackage = "com.whatsapp",
             triggerKeyword = "match|coffee|late|pahunch",
             autoReplyEnabled = true,
             systemPrompt = "Keep WhatsApp replies warm Hinglish, under 2 short lines, always ask before sending.",
         ),
         AutomationRule(
-            id = "rule-whatsapp-family",
+            id = ensureUuid("rule-whatsapp-family"),
             appPackage = "com.whatsapp",
             triggerKeyword = "mom|dad|ghar|chai|dinner",
             autoReplyEnabled = false,
             systemPrompt = "Respectful, caring tone for family messages. Never auto-send without approval.",
         ),
         AutomationRule(
-            id = "rule-youtube-media",
+            id = ensureUuid("rule-youtube-media"),
             appPackage = "com.google.android.youtube",
             triggerKeyword = "pause|resume|rok",
             autoReplyEnabled = true,
@@ -551,19 +588,19 @@ class DefaultMayaRepository(
 
     private fun defaultMemories() = listOf(
         MemoryNote(
-            id = "mem-1",
+            id = ensureUuid("mem-1"),
             category = MemoryCategory.PEOPLE.apiValue,
             content = "Mom prefers a quick heads-up 15 mins before dinner and loves adrak chai.",
             updatedAt = isoNow(),
         ),
         MemoryNote(
-            id = "mem-2",
+            id = ensureUuid("mem-2"),
             category = MemoryCategory.STYLE.apiValue,
             content = "Keep casual friend replies in friendly Hinglish—no stiff corporate phrasing.",
             updatedAt = isoNow(),
         ),
         MemoryNote(
-            id = "mem-3",
+            id = ensureUuid("mem-3"),
             category = MemoryCategory.ROUTINES.apiValue,
             content = "Avoid sending auto-replies while Focus mode is active except urgent family pings.",
             updatedAt = isoNow(),
@@ -572,7 +609,7 @@ class DefaultMayaRepository(
 
     private fun defaultLogs() = listOf(
         ActionLog(
-            id = "log-1",
+            id = ensureUuid("log-1"),
             screenSummary = "WhatsApp · Arjun: \"Aaj shaam 6 baje turf pe mil rahe hain?\"",
             proposedAction = "Drafted reply: \"Arre haan bhai, 6 baje pakka! Bas boots ready kar raha hoon.\"",
             approvedByUser = true,
@@ -580,7 +617,7 @@ class DefaultMayaRepository(
             createdAt = isoNow(),
         ),
         ActionLog(
-            id = "log-2",
+            id = ensureUuid("log-2"),
             screenSummary = "YouTube · Focus Lo-Fi Beats",
             proposedAction = "Suggested: Pause playback during incoming call",
             approvedByUser = false,
