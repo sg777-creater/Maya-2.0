@@ -1,0 +1,6 @@
+{
+  "name": "Maya",
+  "description": "Screen-aware Hinglish AI voice sidekick with hands-free wake word, WhatsApp reply drafting, and Supabase backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

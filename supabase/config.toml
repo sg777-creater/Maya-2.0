@@ -1,0 +1,10 @@
+project_id = "maya-assistant"
+
+[functions.understand-screen]
+verify_jwt = true
+
+[functions.route-intent]
+verify_jwt = true
+
+[functions.draft-reply]
+verify_jwt = true

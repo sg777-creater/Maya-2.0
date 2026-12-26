@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Maya</string>
+    <string name="accessibility_service_description">Helps Maya read visible chat text (such as WhatsApp) only when you enable screen context, so she can draft warm replies for your approval.</string>
+    <string name="notification_channel_wake_name">Maya Wake Service</string>
+    <string name="notification_channel_wake_desc">Persistent indicator while Maya hands-free wake word is active.</string>
+    <string name="notification_channel_capture_name">Maya Screen Context</string>
+    <string name="notification_channel_capture_desc">Active only while you explicitly share screen context with Maya.</string>
+    <string name="notif_wake_title">Maya is listening softly</string>
+    <string name="notif_wake_text">Say \"Maya\" anytime, or tap Mute / Stop below.</string>
+    <string name="notif_wake_muted">Maya mic is muted</string>
+    <string name="notif_action_mute">Mute</string>
+    <string name="notif_action_unmute">Unmute</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="notif_capture_title">Maya screen context active</string>
+    <string name="notif_capture_text">Sharing current frame only when you ask. Tap Stop to end.</string>
+    <string name="nav_home">Maya</string>
+    <string name="nav_rules">Rules</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_setup">Setup</string>
+</resources>
