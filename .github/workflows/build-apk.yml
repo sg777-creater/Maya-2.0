@@ -1,19 +1,27 @@
-name: Build Maya APK
+name: Build & Release Maya APK
 
 on:
   push:
     branches: ["main", "master"]
+    tags: ["v*"]
   pull_request:
     branches: ["main", "master"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional release tag (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
 
 permissions:
   contents: read
 
 jobs:
-  build-apk:
+  build-and-release:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -49,14 +57,15 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || \
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || \
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed | head -n 40 || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
 
-      - name: Prepare debug keystore
+      - name: Prepare keystores
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -f "debug.keystore.base64" ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -68,6 +77,12 @@ jobs:
               -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
 
       - name: Configure .env from GitHub Secrets (if present)
@@ -84,23 +99,70 @@ jobs:
             echo "Supabase secrets not set — copied .env.example to .env (Local Vault mode)."
           fi
 
-      - name: Run unit tests and build Debug APK
+      - name: Run unit tests and build APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           if [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             chmod +x gradlew
-            ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+            GRADLE_CMD="./gradlew"
           else
-            gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+            GRADLE_CMD="gradle"
           fi
 
-      - name: Upload Maya Debug APK
+          $GRADLE_CMD :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/maya-debug.apk
+
+          if [ "$HAS_RELEASE_KEYSTORE" = "true" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            $GRADLE_CMD :app:assembleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk release-assets/maya-release.apk
+            echo "RELEASE_VARIANT=Signed Release + Debug APK" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_VARIANT=Debug APK (add KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets for signed release)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: maya-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: maya-apk-release-assets
+          path: release-assets/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Remove temporary .env and debug keystore
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            IS_PRERELEASE="false"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            IS_PRERELEASE="false"
+          else
+            TAG="latest"
+            IS_PRERELEASE="true"
+          fi
+
+          TITLE="Maya APK (${TAG})"
+          NOTES="Automated build from commit ${GITHUB_SHA::7}. Variant: ${RELEASE_VARIANT}."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/*.apk --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              gh release create "$TAG" release-assets/*.apk --title "$TITLE" --notes "$NOTES" --prerelease
+            else
+              gh release create "$TAG" release-assets/*.apk --title "$TITLE" --notes "$NOTES" --latest
+            fi
+          fi
+
+      - name: Clean up temporary secrets and keystores
         if: always()
-        run: rm -f .env debug.keystore
+        run: rm -f .env debug.keystore my-upload-key.jks
