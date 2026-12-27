@@ -99,6 +99,14 @@ jobs:
             echo "Supabase secrets not set — copied .env.example to .env (Local Vault mode)."
           fi
 
+      - name: Verify Firebase configuration file
+        run: |
+          if [ ! -f "app/google-services.json" ]; then
+            echo "::warning::app/google-services.json is missing! Firebase AI Logic requires it for Gemini responses."
+          else
+            echo "Found app/google-services.json"
+          fi
+
       - name: Run unit tests and build APK
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}

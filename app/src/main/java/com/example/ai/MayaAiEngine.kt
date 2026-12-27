@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.model.ChatBubble
@@ -10,6 +11,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
@@ -51,27 +53,40 @@ sealed interface MayaAiResult {
 /**
  * Real Gemini inference engine backed by Firebase AI Logic (`Firebase.ai`) and App Check.
  * - Requires NO API key on client.
+ * - Guarantees `FirebaseApp` initialization before calling `Firebase.ai(...)`.
  * - Lazy-initializes `gemini-4-hydrogen` (`ThinkingLevel.LOW`) with automatic transient failover
  *   to `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`).
  * - Supports streaming multi-turn chat, factual Q&A, translation, summarization, writing,
  *   and multimodal image vision analysis.
  * - Never swallows errors into fake/mock responses; surfaces authentic error states.
  */
-class MayaAiEngine {
+class MayaAiEngine(
+    private val appContext: Context,
+) {
 
     private fun buildModel(
         modelName: String,
         level: ThinkingLevel,
         systemPrompt: String,
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
-            }
-        },
-        systemInstruction = content { text(systemPrompt) },
-    )
+    ): GenerativeModel {
+        val firebaseApp = ensureFirebaseApp(appContext)
+            ?: throw IllegalStateException(
+                "इस APK में Firebase कॉन्फ़िगरेशन (google-services.json) नहीं मिला, इसलिए Gemini AI शुरू नहीं हो सका। " +
+                    "कृपया नया बिल्ड किया हुआ APK इंस्टॉल करें।",
+            )
+        return Firebase.ai(
+            app = firebaseApp,
+            backend = GenerativeBackend.googleAI(),
+        ).generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content { text(systemPrompt) },
+        )
+    }
 
     private fun isTransientFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
@@ -191,6 +206,8 @@ class MayaAiEngine {
         val raw = e.localizedMessage ?: e.message ?: "AI request failed."
         val lower = raw.lowercase()
         return when {
+            "default firebaseapp is not initialized" in lower ->
+                "Firebase इस APK में शुरू नहीं हो सका (google-services.json संसाधन नहीं मिले)। कृपया नवीनतम बिल्ड किया हुआ APK इंस्टॉल करें।"
             "app check" in lower || "403" in lower ->
                 "AI App Check error (403): $raw"
             "429" in lower || "quota" in lower ->

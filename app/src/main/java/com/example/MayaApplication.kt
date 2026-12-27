@@ -21,7 +21,7 @@ class AppContainer(application: Application) {
     val screenContextProvider: ScreenContextProvider = InMemoryScreenContextProvider()
     val wakeWordController: WakeWordController = WakeWordController(appContext)
     val voiceSpeaker: MayaVoiceSpeaker = MayaVoiceSpeaker(appContext)
-    val aiEngine: MayaAiEngine = MayaAiEngine()
+    val aiEngine: MayaAiEngine = MayaAiEngine(appContext)
     val safetyPolicyGuard: SafetyPolicyGuard = SafetyPolicyGuard()
     val actionExecutor: ActionExecutor = DefaultActionExecutor(
         safetyGuard = safetyPolicyGuard,
