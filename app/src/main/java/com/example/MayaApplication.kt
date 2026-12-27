@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.ai.MayaAiEngine
 import com.example.bridge.MayaNotificationListenerService
 import com.example.data.repository.DefaultMayaRepository
 import com.example.data.repository.MayaRepository
@@ -10,6 +11,7 @@ import com.example.domain.InMemoryScreenContextProvider
 import com.example.domain.SafetyPolicyGuard
 import com.example.domain.ScreenContextProvider
 import com.example.service.DeviceContextHelper
+import com.example.service.MayaLiveSessionCoordinator
 import com.example.service.MayaVoiceSpeaker
 import com.example.service.WakeWordController
 
@@ -19,6 +21,7 @@ class AppContainer(application: Application) {
     val screenContextProvider: ScreenContextProvider = InMemoryScreenContextProvider()
     val wakeWordController: WakeWordController = WakeWordController(appContext)
     val voiceSpeaker: MayaVoiceSpeaker = MayaVoiceSpeaker(appContext)
+    val aiEngine: MayaAiEngine = MayaAiEngine()
     val safetyPolicyGuard: SafetyPolicyGuard = SafetyPolicyGuard()
     val actionExecutor: ActionExecutor = DefaultActionExecutor(
         safetyGuard = safetyPolicyGuard,
@@ -33,6 +36,15 @@ class AppContainer(application: Application) {
         onOpenApp = { target ->
             DeviceContextHelper.launchTarget(appContext, target)
         },
+    )
+    val liveSession: MayaLiveSessionCoordinator = MayaLiveSessionCoordinator(
+        appContext = appContext,
+        repository = repository,
+        wakeController = wakeWordController,
+        screenProvider = screenContextProvider,
+        speaker = voiceSpeaker,
+        executor = actionExecutor as DefaultActionExecutor,
+        aiEngine = aiEngine,
     )
 }
 

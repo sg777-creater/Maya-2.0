@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,17 +32,30 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Summarize
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,19 +66,26 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ChatBubble
+import com.example.data.model.MayaAiMode
 import com.example.data.model.MayaVoices
 import com.example.data.model.ScreenSnapshot
+import com.example.data.model.WakeState
 import com.example.domain.MayaPersonaEngine
 import com.example.ui.MayaUiState
 import com.example.ui.components.MayaVoiceOrb
@@ -70,6 +96,10 @@ fun HomeScreen(
     onTapOrb: () -> Unit,
     onToggleLiveTalk: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onSelectAiMode: (MayaAiMode) -> Unit,
+    onPickImage: () -> Unit,
+    onClearAttachedImage: () -> Unit,
+    onClearChat: () -> Unit,
     onCommandInputChange: (String) -> Unit,
     onSubmitCommand: () -> Unit,
     onToggleAutonomous: (Boolean) -> Unit,
@@ -86,12 +116,14 @@ fun HomeScreen(
     )
 
     val listState = rememberLazyListState()
-    LaunchedEffect(state.chat.size) {
-        if (state.chat.isNotEmpty()) {
-            // Scroll smoothly to the newest message bubble
-            listState.animateScrollToItem(state.chat.size + 3)
+    LaunchedEffect(state.chat.size, state.streamingText != null, state.streamingText?.length ?: 0) {
+        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+        if (lastIndex >= 0) {
+            listState.animateScrollToItem(lastIndex)
         }
     }
+
+    val canSend = state.commandInput.isNotBlank() || state.attachedImage != null
 
     Column(
         modifier = modifier
@@ -112,7 +144,7 @@ fun HomeScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 Column(
@@ -120,10 +152,12 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     MayaVoiceOrb(
-                        wakeState = if (state.liveTalk.isActive) {
-                            if (state.liveTalk.isSpeaking) com.example.data.model.WakeState.SPEAKING
-                            else com.example.data.model.WakeState.CAPTURING_COMMAND
-                        } else state.wakeState,
+                        wakeState = when {
+                            state.streamingText != null -> WakeState.THINKING
+                            state.liveTalk.isActive && state.liveTalk.isSpeaking -> WakeState.SPEAKING
+                            state.liveTalk.isActive -> WakeState.CAPTURING_COMMAND
+                            else -> state.wakeState
+                        },
                         audioLevel = state.audioLevel,
                         isMuted = state.isMuted,
                         killSwitchActive = state.killSwitchActive,
@@ -138,7 +172,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Prominent Live Talk & 7-Voice Switcher row
+                    // Primary Live Talk & 7-Voice Switcher row
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +185,7 @@ fun HomeScreen(
                             modifier = Modifier.testTag("live_talk_toggle_button"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -180,13 +214,13 @@ fun HomeScreen(
                                 .testTag("open_voice_picker_button"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
                                     Icons.Filled.RecordVoiceOver,
-                                    contentDescription = "Choose from 7 female voices",
+                                    contentDescription = "Choose from 7 Hindi female voices",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -215,6 +249,53 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // 4-Mode Gemini AI Brain Selector
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MayaAiMode.entries.forEach { mode ->
+                            val selected = mode == state.selectedAiMode
+                            val modeIcon = when (mode) {
+                                MayaAiMode.SMART_AI -> Icons.Filled.AutoAwesome
+                                MayaAiMode.FRIEND_CHAT -> Icons.Filled.Favorite
+                                MayaAiMode.STUDY_TUTOR -> Icons.Filled.School
+                                MayaAiMode.PRO_ASSISTANT -> Icons.Filled.Bolt
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectAiMode(mode) },
+                                label = { Text(mode.label, maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = modeIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                                ),
+                                modifier = Modifier.testTag("ai_mode_${mode.id}"),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Gemini · ${state.selectedAiMode.subtitle}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
                 }
             }
 
@@ -265,6 +346,7 @@ fun HomeScreen(
                 }
             }
 
+            // Compact Status & AI Power Actions
             item {
                 Row(
                     modifier = Modifier
@@ -301,13 +383,51 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AssistChip(
-                        onClick = { onRunScenario("Chat", "Aaj mera mood thoda low hai, kuch acha bolo", null) },
-                        label = { Text("Mood check") },
-                        leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp)) },
+                        onClick = onPickImage,
+                        label = { Text("फ़ोटो पूछो") },
+                        leadingIcon = { Icon(Icons.Filled.AddPhotoAlternate, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("chip_ask_photo"),
                     )
                     AssistChip(
-                        onClick = { onRunScenario("Phone", "Battery kitni hai aur time kya hua?", null) },
+                        onClick = { onCommandInputChange("इसे अंग्रेज़ी में अनुवाद करो: ") },
+                        label = { Text("Translate") },
+                        leadingIcon = { Icon(Icons.Filled.Translate, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("chip_translate"),
+                    )
+                    AssistChip(
+                        onClick = {
+                            onRunScenario(
+                                "Summarize",
+                                "जो स्क्रीन पर है या मेरी पिछली बातचीत है, उसका छोटा और सटीक सारांश (summary) हिंदी में दो।",
+                                null,
+                            )
+                        },
+                        label = { Text("Summarize") },
+                        leadingIcon = { Icon(Icons.Filled.Summarize, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("chip_summarize"),
+                    )
+                    AssistChip(
+                        onClick = { onCommandInputChange("मेरे लिए एक साफ़ और प्रोफ़ेशनल मैसेज लिखो: ") },
+                        label = { Text("Write/Draft") },
+                        leadingIcon = { Icon(Icons.Filled.EditNote, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("chip_write_draft"),
+                    )
+                    AssistChip(
+                        onClick = { onCommandInputChange("आसान भाषा में उदाहरण के साथ समझाओ: ") },
+                        label = { Text("Explain/Code") },
+                        leadingIcon = { Icon(Icons.Filled.Code, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("chip_explain_code"),
+                    )
+                    AssistChip(
+                        onClick = onClearChat,
+                        label = { Text("New Chat") },
+                        leadingIcon = { Icon(Icons.Filled.AddComment, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("chip_new_chat"),
+                    )
+                    AssistChip(
+                        onClick = { onRunScenario("Phone", "बैटरी कितनी है और समय क्या हुआ?", null) },
                         label = { Text("Battery & Time") },
+                        modifier = Modifier.testTag("chip_battery_time"),
                     )
                     AssistChip(
                         onClick = {
@@ -327,10 +447,6 @@ fun HomeScreen(
                         modifier = Modifier.testTag("demo_whatsapp_arjun"),
                     )
                     AssistChip(
-                        onClick = { onRunScenario("Fun", "Koi mast joke sunao", null) },
-                        label = { Text("Joke sunao") },
-                    )
-                    AssistChip(
                         onClick = {
                             onRunScenario(
                                 "YouTube",
@@ -346,6 +462,7 @@ fun HomeScreen(
                         },
                         label = { Text("Pause YouTube") },
                         leadingIcon = { Icon(Icons.Filled.PauseCircle, null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("demo_pause_youtube"),
                     )
                 }
             }
@@ -354,10 +471,67 @@ fun HomeScreen(
                 ChatBubbleItem(bubble)
             }
 
+            // Live Gemini streaming bubble
+            state.streamingText?.let { liveText ->
+                item(key = "gemini_streaming_bubble") {
+                    StreamingBubbleItem(
+                        modeLabel = state.selectedAiMode.label,
+                        text = liveText,
+                    )
+                }
+            }
+
             item { Spacer(modifier = Modifier.height(6.dp)) }
         }
 
-        // Voice / Text Composer (single-line clean placeholder — zero wrapping!)
+        // Attached photo preview strip (when user picked an image for Vision Q&A)
+        state.attachedImage?.let { bmp ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Selected photo preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "फ़ोटो जुड़ी है (Gemini Vision)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            text = "सवाल लिखो या सीधा Send दबाओ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearAttachedImage,
+                        modifier = Modifier.testTag("remove_attached_image_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Remove attached photo",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Voice / Photo / Text Composer
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 4.dp,
@@ -366,9 +540,9 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 IconButton(
                     onClick = onToggleLiveTalk,
@@ -376,7 +550,7 @@ fun HomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(
                                 if (state.liveTalk.isActive) MaterialTheme.colorScheme.secondary
@@ -389,7 +563,27 @@ fun HomeScreen(
                             contentDescription = if (state.liveTalk.isActive) "Stop Live Talk" else "Start Live Talk",
                             tint = if (state.liveTalk.isActive) MaterialTheme.colorScheme.onSecondary
                             else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onPickImage,
+                    modifier = Modifier.testTag("composer_photo_button"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddPhotoAlternate,
+                            contentDescription = "Attach photo for Gemini Vision Q&A",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
@@ -399,7 +593,11 @@ fun HomeScreen(
                     onValueChange = onCommandInputChange,
                     placeholder = {
                         Text(
-                            text = if (state.liveTalk.isActive) "Sun rahi hoon… bolo!" else "Maya se baat karo…",
+                            text = when {
+                                state.attachedImage != null -> "इस फ़ोटो के बारे में पूछो…"
+                                state.liveTalk.isActive -> "सुन रही हूँ… बोलो!"
+                                else -> "कुछ भी पूछो (Gemini AI)…"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -408,7 +606,7 @@ fun HomeScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSubmitCommand() }),
+                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSubmitCommand() }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -420,15 +618,15 @@ fun HomeScreen(
 
                 IconButton(
                     onClick = onSubmitCommand,
-                    enabled = state.commandInput.isNotBlank(),
+                    enabled = canSend,
                     modifier = Modifier.testTag("command_send_button"),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(
-                                if (state.commandInput.isNotBlank()) MaterialTheme.colorScheme.primary
+                                if (canSend) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.surfaceContainerHigh,
                             ),
                         contentAlignment = Alignment.Center,
@@ -436,7 +634,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send message",
-                            tint = if (state.commandInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                            tint = if (canSend) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -481,42 +679,142 @@ private fun StatusMiniChip(
 }
 
 @Composable
+private fun StreamingBubbleItem(modeLabel: String, text: String) {
+    val pulse by rememberInfiniteTransition(label = "stream_pulse").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse_alpha",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("gemini_streaming_bubble"),
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
+            modifier = Modifier
+                .widthIn(max = 330.dp)
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
+                ),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .alpha(pulse)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Text(
+                        text = "GEMINI · $modeLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Text(
+                    text = text.ifBlank { "सोच रही हूँ…" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChatBubbleItem(bubble: ChatBubble) {
     val isMaya = bubble.fromMaya
+    val containerColor = when {
+        bubble.isError -> MaterialTheme.colorScheme.errorContainer
+        isMaya -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val textColor = when {
+        bubble.isError -> MaterialTheme.colorScheme.onErrorContainer
+        isMaya -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val tagColor = when {
+        bubble.isError -> MaterialTheme.colorScheme.error
+        isMaya -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMaya) Arrangement.Start else Arrangement.End,
     ) {
         Surface(
-            color = if (isMaya) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.primaryContainer,
+            color = containerColor,
             shape = RoundedCornerShape(
                 topStart = 18.dp,
                 topEnd = 18.dp,
                 bottomStart = if (isMaya) 4.dp else 18.dp,
                 bottomEnd = if (isMaya) 18.dp else 4.dp,
             ),
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier.widthIn(max = 330.dp),
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (!bubble.tag.isNullOrBlank()) {
-                    Text(
-                        text = bubble.tag.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isMaya) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                    )
+                if (!bubble.tag.isNullOrBlank() || bubble.hasAttachment || bubble.isError) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (bubble.isError) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = "AI Error",
+                                tint = tagColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        } else if (bubble.hasAttachment) {
+                            Icon(
+                                imageVector = Icons.Filled.AddPhotoAlternate,
+                                contentDescription = "Photo attached",
+                                tint = tagColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        if (!bubble.tag.isNullOrBlank()) {
+                            Text(
+                                text = bubble.tag.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tagColor,
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = bubble.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isMaya) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = textColor,
                 )
                 Text(
                     text = bubble.timestampLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (bubble.isError) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.72f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.End),
                 )
             }

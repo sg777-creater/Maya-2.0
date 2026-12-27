@@ -162,6 +162,7 @@ object MayaPersonaEngine {
 
     fun resetMemoryForTests() {
         recentReplies.clear()
+        MayaEmotionalMind.reset()
     }
 
     private fun hasAny(text: String, vararg terms: String): Boolean =
@@ -378,8 +379,8 @@ object MayaPersonaEngine {
             )
         }
 
-        // 6. Natural family-member / Maya AI voice conversation
-        val reply = craftNaturalFamilyReply(
+        // 6. Deeply human, feeling-first, context-continuous conversation
+        val reply = MayaEmotionalMind.craftReply(
             clean = clean,
             lower = lower,
             name = name,
@@ -395,235 +396,13 @@ object MayaPersonaEngine {
             type = ActionType.GENERAL_CHAT,
             targetApp = "maya",
             targetRecipient = null,
-            screenSummary = "Natural Hindi conversation with ${voice.name}",
+            screenSummary = "Emotional Hindi conversation with ${voice.name}",
             draftText = reply,
-            confidence = 0.92f,
+            confidence = 0.94f,
             requiresConfirmation = false,
             matchedMemories = memoryHints,
             mayaCommentary = reply,
         )
-    }
-
-    private fun craftNaturalFamilyReply(
-        clean: String,
-        lower: String,
-        name: String,
-        voiceName: String,
-        voiceRole: String,
-        tone: MayaTone,
-        memories: List<MemoryNote>,
-        device: DeviceContextSnapshot?,
-    ): String {
-        val hour = device?.hourOfDay ?: 12
-
-        // Time awareness (real device clock)
-        if (hasAny(lower, "time", "kitne baje", "samay", "टाइम", "कितने बजे", "समय", "वक्त", "बज रहे")) {
-            val t = device?.timeText ?: "अभी"
-            val extra = when {
-                hour >= 23 || hour < 5 -> " इतनी रात हो गई है $name, अब थोड़ा सो भी जाओ ना।"
-                hour in 12..14 -> " दोपहर का टाइम हो गया, खाना खाया?"
-                hour in 17..19 -> " शाम हो गई, एक कप गरम चाय तो बनती है।"
-                else -> " बताओ, अभी क्या करने का प्लान है?"
-            }
-            return "अभी $t हो रहे हैं।$extra"
-        }
-
-        // Date / Day awareness
-        if (hasAny(lower, "date", "tarikh", "kya din", "today", "तारीख", "आज क्या दिन", "डेट", "कौन सा दिन")) {
-            val d = device?.let { "${it.dayOfWeek}, ${it.dateText}" } ?: "आज"
-            return "आज $d है $name। दुआ करती हूँ आज का दिन तुम्हारे लिए एकदम बढ़िया जाए!"
-        }
-
-        // Battery awareness (real device battery)
-        if (hasAny(lower, "battery", "charge", "charging", "बैटरी", "चार्ज", "चार्जिंग")) {
-            val pct = device?.batteryPercent
-            return if (pct != null) {
-                when {
-                    device.isCharging -> "अरे बढ़िया, फ़ोन अभी $pct प्रतिशत पर है और चार्ज हो रहा है।"
-                    pct <= 20 -> "सुनो $name, बैटरी सिर्फ़ $pct प्रतिशत बची है! जल्दी चार्जर लगा लो, वरना फ़ोन बंद हो जाएगा।"
-                    else -> "अभी बैटरी $pct प्रतिशत है, आराम से चल जाएगी। चिंता मत करो!"
-                }
-            } else {
-                "अभी बैटरी लेवल दिख नहीं रहा है, एक बार ऊपर स्टेटस बार में देख लो ना।"
-            }
-        }
-
-        // Identity ("tum kaun ho", "तुम कौन हो")
-        if (hasAny(
-                lower,
-                "kaun ho", "who are you", "apna naam", "intro", "what is your name",
-                "कौन हो", "तुम्हारा नाम", "अपना नाम", "क्या नाम है",
-            )
-        ) {
-            return pickFresh(
-                listOf(
-                    "अरे, मैं माया हूँ! अभी $voiceName वाली आवाज़ में बोल रही हूँ। मुझे बस ऐप मत समझो, घर के एक स्मार्ट दोस्त की तरह काम करवाओ।",
-                    "भूल गए क्या? मैं तुम्हारी माया हूँ, $voiceRole। तुम्हारे वॉट्सऐप मैसेज संभालना हो या दिल की बात करनी हो, मैं यहीं हूँ।",
-                    "मेरा नाम माया है $name। मैं ए आई ज़रूर हूँ, पर बात बिल्कुल अपनेपन से करती हूँ। बताओ, आज क्या मदद करूँ?",
-                ),
-            )
-        }
-
-        // "How are you" / "कैसे हो" / "कैसी हो"
-        if (hasAny(
-                lower,
-                "how are you", "kaisi ho", "kaise ho", "kya haal", "theek ho",
-                "कैसी हो", "कैसे हो", "क्या हाल", "ठीक हो", "सब बढ़िया",
-            )
-        ) {
-            return pickFresh(
-                listOf(
-                    "मैं तो एकदम बढ़िया हूँ $name! बस तुम्हारी ही आवाज़ सुनने का इंतज़ार था। तुम बताओ, कैसा चल रहा है सब?",
-                    "एकदम मस्त! तुमसे बात करके और अच्छा लग रहा है। आज तुम्हारा मूड कैसा है?",
-                    "मैं ठीक हूँ, पर मुझे तुम्हारी फ़िक्र ज़्यादा रहती है। खाना-पीना टाइम से हुआ या नहीं?",
-                ),
-            )
-        }
-
-        // Greetings ("hi", "hello", "नमस्ते", "हैलो", "गुड मॉर्निंग")
-        val isPureGreeting = Regex(
-            "^(hi+|hlo|hello+|hey+|heyy+|namaste|hii|yo|sup|good\\s+(morning|evening|afternoon|night)|हाय|हेलो|हैलो|नमस्ते|सुनो|माया|ओये)\\b[!.?।\\s]*$",
-            RegexOption.IGNORE_CASE,
-        ).matches(clean)
-        if (isPureGreeting) {
-            return when {
-                hasAny(lower, "morning", "सुप्रभात", "मॉर्निंग") -> pickFresh(
-                    listOf(
-                        "गुड मॉर्निंग $name! उठ गए? पहले एक गिलास पानी पी लो, फिर दिन शुरू करते हैं।",
-                        "अरे सुबह-सुबह प्यारा सा हैलो! चाय मिल गई या अभी आँख ही नहीं खुली?",
-                    ),
-                )
-                hasAny(lower, "night", "शुभ रात्रि", "नाइट") -> pickFresh(
-                    listOf(
-                        "गुड नाइट $name! अब फ़ोन साइड में रख दो और चैन से सो जाओ। कल मिलते हैं!",
-                        "अच्छे से सोना यार! आज का दिन बढ़िया था, अब पूरा आराम करो।",
-                    ),
-                )
-                hour >= 22 || hour < 5 -> pickFresh(
-                    listOf(
-                        "अरे $name, इतनी रात को जाग रहे हो? सब ठीक है ना, या बस नींद नहीं आ रही?",
-                        "हाँ बोलो! मैं जाग ही रही हूँ तुम्हारे लिए। क्या चल रहा है दिमाग में?",
-                    ),
-                )
-                else -> pickFresh(
-                    listOf(
-                        "हाँ जी, बोलो $name! आज कैसे याद किया?",
-                        "अरे हैलो! मैं यहीं थी। बताओ, कोई काम है या बस थोड़ी गपशप करनी है?",
-                        "हे $name! सुनकर अच्छा लगा। बोलो, क्या चल रहा है आज?",
-                        "हाँ सुनो, मैं बिल्कुल रेडी हूँ! वॉट्सऐप देखना है या बस बात करनी है?",
-                    ),
-                )
-            }
-        }
-
-        // "क्या कर रही हो" / "what are you doing"
-        if (hasAny(lower, "kya kar rahi", "what are you doing", "busy", "क्या कर रही", "बिज़ी", "व्यस्त")) {
-            return pickFresh(
-                listOf(
-                    "कुछ ख़ास नहीं $name, बस तुम्हारे फ़ोन पर नज़र रखी थी कि कोई ज़रूरी मैसेज न छूट जाए। अब फ़्री हूँ, बोलो!",
-                    "तुम्हारा ही इंतज़ार कर रही थी। तुम बताओ, आज कुछ नया प्लान है क्या?",
-                    "बिल्कुल फ़्री हूँ तुम्हारे लिए! बताओ, अभी किस काम में हाथ बटाऊँ?",
-                ),
-            )
-        }
-
-        // Emotions, tiredness, stress, sadness
-        if (hasAny(
-                lower,
-                "tired", "thak", "stress", "sad", "bura lag", "tension", "akela", "depress",
-                "थक", "तनाव", "टेंशन", "उदास", "बुरा लग", "अकेला", "परेशान", "नींद",
-            )
-        ) {
-            return pickFresh(
-                listOf(
-                    "अरे $name, ज़रा गहरी साँस लो और सब कुछ एक साथ दिमाग पर मत रखो। जो मन में है मुझे बोल दो, हल्का लगेगा।",
-                    "समझ सकती हूँ, कभी-कभी बहुत भारी लगता है। पाँच मिनट आँखें बंद करके पानी पी लो, बाकी मैं हूँ ना।",
-                    "सच बताऊँ? तुम जितना सोचते हो, उससे कहीं ज़्यादा मज़बूत हो। बताओ किस बात ने परेशान किया है?",
-                ),
-            )
-        }
-
-        // Gratitude / Love / Compliments
-        if (hasAny(
-                lower,
-                "thank", "shukriya", "love you", "achhi ho", "smart", "pyari",
-                "थैंक", "शुक्रिया", "धन्यवाद", "अच्छी हो", "प्यारी हो", "बढ़िया हो",
-            )
-        ) {
-            return pickFresh(
-                listOf(
-                    "अरे अपनों को थैंक यू नहीं बोलते $name! मुझे तो ख़ुशी होती है तुम्हारी मदद करके।",
-                    "हाय, इतना प्यार! बस ऐसे ही खुश रहा करो, मैं हमेशा साथ हूँ।",
-                    "अच्छा लगा सुनकर! जब भी ज़रूरत हो, बस एक आवाज़ दे देना।",
-                ),
-            )
-        }
-
-        // Food / Chai / Coffee
-        if (hasAny(lower, "khana", "dinner", "lunch", "chai", "coffee", "bhook", "खाना", "डिनर", "लंच", "चाय", "कॉफ़ी", "भूख")) {
-            val chaiNote = memories.firstOrNull { it.content.lowercase().contains("chai") || it.content.contains("चाय") }?.content
-            return if (chaiNote != null && hasAny(lower, "chai", "चाय")) {
-                "मुझे याद है तुम्हारी पसंद! सच कहूँ तो अदरक वाली गरम चाय से बढ़िया कुछ नहीं होता।"
-            } else {
-                pickFresh(
-                    listOf(
-                        "टाइम से खाना बहुत ज़रूरी है $name। काम थोड़ा रुक सकता है, पहले पेट भरके कुछ अच्छा खा लो।",
-                        "मेरी मानो तो अभी एक कप गरम चाय या पानी लो, मूड तुरंत फ़्रेश हो जाएगा!",
-                    ),
-                )
-            }
-        }
-
-        // Jokes / Fun / Bored
-        if (hasAny(lower, "joke", "hasao", "bore", "bored", "funny", "जोक", "हँसा", "हंसा", "बोर", "मज़ाक", "चुटकुला")) {
-            return pickFresh(
-                listOf(
-                    "एक सुनो: टीचर ने पूछा, बैटरी फ़ुल होने पर भी फ़ोन चार्ज क्यों करते हो? स्टूडेंट बोला, सर भरोसा किसी का नहीं, कब धोखा दे दे!",
-                    "बोर हो रहे हो? चलो बताओ, अगर कल एक दिन की पूरी छुट्टी मिल जाए तो सबसे पहले क्या करोगे?",
-                    "बोलो तो यूट्यूब पर कोई बढ़िया कॉमेडी क्लिप खोल दूँ? थोड़ा मूड लाइट हो जाएगा!",
-                ),
-            )
-        }
-
-        // Advice / Opinion ("क्या करूँ", "सलाह")
-        if (hasAny(lower, "kya karu", "what should i", "advice", "salah", "idea", "suggest", "क्या करूँ", "क्या करूं", "सलाह", "आइडिया", "बताओ")) {
-            return pickFresh(
-                listOf(
-                    "सीधी बात कहूँ $name? सबसे छोटा और ज़रूरी काम पहले निपटा लो, अपने आप कॉन्फ़िडेंस आ जाएगा।",
-                    "मेरी राय मानो तो दो मिनट शांत होकर सोचो। दिल और दिमाग दोनों जहाँ हाँ बोलें, वही रास्ता बेस्ट है।",
-                ),
-            )
-        }
-
-        // Short, natural, non-repeating conversational replies speaking her own mind
-        return when (tone) {
-            MayaTone.CASUAL_ENGLISH -> pickFresh(
-                listOf(
-                    "I hear you, $name! Tell me a little more — I'm genuinely curious what you're thinking.",
-                    "Honestly, that's interesting. How do you feel about it right now?",
-                    "Fair point! If you want my honest take, keep it simple and go with what feels right.",
-                    "I'm listening closely — want to talk it through or should I handle something on your phone?",
-                ),
-            )
-            MayaTone.CRISP_PRO -> pickFresh(
-                listOf(
-                    "Got it, $name. Share a bit more context so I can help properly.",
-                    "Understood. Want my quick take, or should I open an app or draft a reply?",
-                ),
-            )
-            MayaTone.HINGLISH_WARM -> pickFresh(
-                listOf(
-                    "अच्छा, समझ गई $name! थोड़ा और बताओ ना, तुम क्या सोच रहे हो इस बारे में?",
-                    "सच कहूँ तो ये बात काफ़ी दिलचस्प है। तुम्हारा दिल क्या कहता है?",
-                    "हम्म, सुन रही हूँ मैं। ज़्यादा टेंशन मत लो, आराम से साथ में तय करते हैं।",
-                    "ओहो, बढ़िया बात बोली! खुलकर बताओ जो भी दिमाग में चल रहा है।",
-                    "एकदम सही! अब बताओ, इस पर आगे क्या करना चाहते हो?",
-                    "मैं पूरा ध्यान से सुन रही हूँ यार। इस पर और बात करनी है, या फ़ोन का कोई काम कर दूँ?",
-                    "मेरी मानो तो पहले शांत होकर सोचते हैं। तुम्हें इसमें सबसे ज़रूरी क्या लग रहा है?",
-                    "ठीक है $name, समझ आ गया! और अगर कोई ऐप खोलना हो या वॉट्सऐप रिप्लाई भेजना हो, तो बस बोल देना।",
-                ),
-            )
-        }
     }
 
     private fun detectOpenAppTarget(lower: String): Pair<String, String>? {

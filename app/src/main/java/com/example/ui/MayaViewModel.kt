@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,11 +10,11 @@ import com.example.bridge.MayaNotificationListenerService
 import com.example.data.model.ActionLog
 import com.example.data.model.ActionResult
 import com.example.data.model.ActionStatus
-import com.example.data.model.ActionType
 import com.example.data.model.AuthSessionState
 import com.example.data.model.AutomationRule
 import com.example.data.model.ChatBubble
 import com.example.data.model.LiveTalkState
+import com.example.data.model.MayaAiMode
 import com.example.data.model.MayaVoiceProfile
 import com.example.data.model.MayaVoices
 import com.example.data.model.MemoryCategory
@@ -25,9 +26,6 @@ import com.example.data.model.UserProfile
 import com.example.data.model.WakeState
 import com.example.data.supabase.SupabaseConfig
 import com.example.domain.DefaultActionExecutor
-import com.example.domain.MayaPersonaEngine
-import com.example.service.DeviceContextHelper
-import com.example.service.LiveTalkController
 import com.example.service.MayaMediaProjectionService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,14 +34,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 
 data class MayaUiState(
     val profile: UserProfile = UserProfile(),
     val selectedVoiceId: String = "aarohi",
+    val selectedAiMode: MayaAiMode = MayaAiMode.SMART_AI,
+    val streamingText: String? = null,
+    val attachedImage: Bitmap? = null,
     val rules: List<AutomationRule> = emptyList(),
     val logs: List<ActionLog> = emptyList(),
     val memories: List<MemoryNote> = emptyList(),
@@ -84,48 +82,20 @@ class MayaViewModel(
     private val wakeController = container.wakeWordController
     private val screenProvider = container.screenContextProvider
     private val speaker = container.voiceSpeaker
+    private val liveSession = container.liveSession
     private val executor = container.actionExecutor as? DefaultActionExecutor
         ?: DefaultActionExecutor(safetyGuard = container.safetyPolicyGuard)
 
-    private val liveTalkController = LiveTalkController(
-        context = container.appContext,
-        onTranscriptReady = { spoken ->
-            submitCommand(rawText = spoken, sourceTag = "Live Talk")
-        },
-    )
-
-    private var waitingForTtsResume = false
-
     private val _uiState = MutableStateFlow(
         MayaUiState(
-            chat = listOf(
-                ChatBubble(
-                    id = "welcome-1",
-                    fromMaya = true,
-                    text = "हाँ जी, हैलो! मैं माया हूँ। अब घर जैसे खुलकर बात करो — लाइव टॉक दबाओ या लिखो, वॉट्सऐप रिप्लाई से लेकर फ़ोन के छोटे काम तक सब संभाल लूँगी।",
-                    tag = "Aarohi · माया ओरिजिनल",
-                    timestampLabel = timeLabel(),
-                ),
-            ),
+            chat = liveSession.chat.value,
+            selectedAiMode = liveSession.activeAiMode.value,
+            streamingText = liveSession.streamingText.value,
         ),
     )
     val uiState: StateFlow<MayaUiState> = _uiState.asStateFlow()
 
     init {
-        speaker.onSpeakingChanged = { isSpeaking ->
-            if (isSpeaking) {
-                if (_uiState.value.liveTalk.isActive) {
-                    waitingForTtsResume = true
-                    liveTalkController.pauseForMayaSpeech()
-                }
-            } else {
-                if (waitingForTtsResume && _uiState.value.liveTalk.isActive && !_uiState.value.isMuted && !_uiState.value.killSwitchActive) {
-                    waitingForTtsResume = false
-                    liveTalkController.resumeAfterMayaSpeech()
-                }
-            }
-        }
-
         viewModelScope.launch {
             combine(
                 repository.profileFlow,
@@ -161,14 +131,38 @@ class MayaViewModel(
             }
         }
 
-        viewModelScope.launch { liveTalkController.state.collect { lt -> _uiState.update { it.copy(liveTalk = lt) } } }
+        viewModelScope.launch {
+            liveSession.activeAiMode.collect { mode ->
+                _uiState.update { it.copy(selectedAiMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            liveSession.streamingText.collect { text ->
+                _uiState.update { it.copy(streamingText = text) }
+            }
+        }
+        viewModelScope.launch { liveSession.chat.collect { bubbles -> _uiState.update { it.copy(chat = bubbles) } } }
+        viewModelScope.launch { liveSession.liveTalkState.collect { lt -> _uiState.update { it.copy(liveTalk = lt) } } }
+        viewModelScope.launch {
+            liveSession.pendingAction.collect { action ->
+                _uiState.update { it.copy(pendingAction = action, draftTextEdit = action?.draftText ?: it.draftTextEdit) }
+            }
+        }
+        viewModelScope.launch {
+            liveSession.bannerMessage.collect { msg ->
+                if (msg != null) {
+                    _uiState.update { it.copy(bannerMessage = msg) }
+                    liveSession.postBanner(null)
+                }
+            }
+        }
         viewModelScope.launch { repository.authSessionFlow.collect { session -> _uiState.update { it.copy(authSession = session) } } }
 
         viewModelScope.launch {
             repository.killSwitchFlow.collect { killed ->
                 if (killed) {
                     wakeController.engageKillSwitch()
-                    liveTalkController.stopLiveTalk()
+                    liveSession.stopLiveTalk()
                     speaker.stop()
                 }
                 _uiState.update { it.copy(killSwitchActive = killed) }
@@ -184,6 +178,39 @@ class MayaViewModel(
         viewModelScope.launch { wakeController.wakeEvents.collect { source -> handleWakeDetected(source) } }
     }
 
+    fun selectAiMode(mode: MayaAiMode) {
+        liveSession.setAiMode(mode)
+        _uiState.update {
+            it.copy(
+                selectedAiMode = mode,
+                bannerMessage = "मोड बदला: ${mode.label} — ${mode.subtitle}",
+            )
+        }
+    }
+
+    fun clearChat() {
+        liveSession.clearChat()
+        _uiState.update {
+            it.copy(
+                attachedImage = null,
+                bannerMessage = "नई चैट शुरू हो गई। कोई भी सवाल पूछो!",
+            )
+        }
+    }
+
+    fun attachImage(bitmap: Bitmap?) {
+        _uiState.update {
+            it.copy(
+                attachedImage = bitmap,
+                bannerMessage = if (bitmap != null) "फ़ोटो जुड़ गई! अब इसके बारे में कुछ भी पूछो या सीधा Send दबाओ।" else null,
+            )
+        }
+    }
+
+    fun clearAttachedImage() {
+        _uiState.update { it.copy(attachedImage = null) }
+    }
+
     fun selectVoice(profile: MayaVoiceProfile, preview: Boolean = true) {
         viewModelScope.launch {
             repository.saveVoiceId(profile.id)
@@ -193,39 +220,35 @@ class MayaViewModel(
             it.copy(
                 selectedVoiceId = profile.id,
                 profile = it.profile.copy(voiceId = profile.id),
-                bannerMessage = "Voice switched to ${profile.name} (${profile.roleLabel})",
+                bannerMessage = "आवाज़ बदल गई: ${profile.name} (${profile.roleLabel})",
             )
         }
         if (preview) {
+            if (liveSession.liveTalkController.isSessionActive) {
+                liveSession.liveTalkController.pauseForMayaSpeech("आवाज़ सुना रही हूँ…")
+            }
             speaker.previewVoice(profile)
         }
     }
 
     fun previewVoice(profile: MayaVoiceProfile) {
+        if (liveSession.liveTalkController.isSessionActive) {
+            liveSession.liveTalkController.pauseForMayaSpeech("आवाज़ सुना रही हूँ…")
+        }
         speaker.previewVoice(profile)
     }
 
     fun toggleLiveTalk() {
         if (_uiState.value.liveTalk.isActive) {
-            waitingForTtsResume = false
-            liveTalkController.stopLiveTalk()
-            _uiState.update { it.copy(bannerMessage = "Live Talk band kar diya. Jab chahe wapas chala lena!") }
+            liveSession.stopLiveTalk()
+            _uiState.update { it.copy(bannerMessage = "लाइव टॉक बंद कर दिया। जब मन करे फिर बुला लेना!") }
         } else {
-            if (_uiState.value.killSwitchActive) {
-                _uiState.update { it.copy(bannerMessage = "Pehle Resume tap karo (Stop active hai).") }
-                return
-            }
-            if (_uiState.value.isMuted) {
-                wakeController.setMuted(false)
-            }
-            liveTalkController.startLiveTalk()
+            liveSession.startLiveTalk()
         }
     }
 
     fun startLiveTalkAfterPermission() {
-        if (_uiState.value.killSwitchActive) return
-        if (_uiState.value.isMuted) wakeController.setMuted(false)
-        liveTalkController.startLiveTalk()
+        liveSession.startLiveTalk()
     }
 
     fun updateCommandInput(value: String) {
@@ -238,6 +261,7 @@ class MayaViewModel(
 
     fun toggleVoiceReplies(enabled: Boolean) {
         speaker.enabled = enabled
+        liveSession.voiceRepliesEnabled = enabled
         if (!enabled) speaker.stop()
         _uiState.update { it.copy(voiceRepliesEnabled = enabled) }
     }
@@ -250,11 +274,12 @@ class MayaViewModel(
         val next = !_uiState.value.isMuted
         wakeController.setMuted(next)
         if (next) {
-            speaker.stop()
-            liveTalkController.stopLiveTalk()
+            liveSession.pauseForMute()
+        } else {
+            liveSession.resumeFromMute()
         }
         _uiState.update {
-            it.copy(bannerMessage = if (next) "Mic mute kar diya." else "Mic wapas ON hai!")
+            it.copy(bannerMessage = if (next) "माइक म्यूट कर दिया।" else "माइक वापस चालू है!")
         }
     }
 
@@ -264,14 +289,10 @@ class MayaViewModel(
             repository.setKillSwitch(next)
             if (next) {
                 wakeController.engageKillSwitch()
-                liveTalkController.stopLiveTalk()
+                liveSession.stopLiveTalk()
+                liveSession.setPendingAction(null)
                 speaker.stop()
-                _uiState.update {
-                    it.copy(
-                        pendingAction = null,
-                        bannerMessage = "Sab kuch turant rok diya gaya hai.",
-                    )
-                }
+                _uiState.update { it.copy(bannerMessage = "सब कुछ तुरंत रोक दिया गया है।") }
                 repository.appendLog(
                     screenSummary = "Safety Kill Switch triggered by user",
                     proposedAction = "Halted Live Talk, wake service, and pending queue",
@@ -280,7 +301,7 @@ class MayaViewModel(
                 )
             } else {
                 wakeController.releaseKillSwitch(resumeListening = _uiState.value.profile.wakeWordEnabled)
-                _uiState.update { it.copy(bannerMessage = "Main wapas ready hoon!") }
+                _uiState.update { it.copy(bannerMessage = "मैं वापस रेडी हूँ!") }
             }
         }
     }
@@ -291,9 +312,9 @@ class MayaViewModel(
             _uiState.update {
                 it.copy(
                     bannerMessage = if (enabled) {
-                        "Autonomous mode ON — main seedha help karungi; Stop dabate hi ruk jaungi."
+                        "Autonomous मोड चालू — अब मैं सीधा मदद करूँगी; Stop दबाते ही रुक जाऊँगी।"
                     } else {
-                        "Confirm mode ON — send karne se pehle tumse poochhungi."
+                        "Confirm मोड चालू — मैसेज भेजने से पहले तुमसे पूछूँगी।"
                     },
                 )
             }
@@ -302,26 +323,25 @@ class MayaViewModel(
 
     fun triggerSimulatedWake() {
         if (_uiState.value.killSwitchActive) {
-            _uiState.update { it.copy(bannerMessage = "Pehle Resume dabao.") }
+            _uiState.update { it.copy(bannerMessage = "पहले Resume दबाओ।") }
             return
         }
         wakeController.triggerManualWake("test_button")
     }
 
     private fun handleWakeDetected(source: String) {
+        if (liveSession.liveTalkController.isSessionActive) return
         viewModelScope.launch {
             val voice = MayaVoices.byId(_uiState.value.selectedVoiceId)
             wakeController.setTransientState(WakeState.WAKE_TRIGGERED)
-            val prompt = "हाँ बोलो! मैं सुन रही हूँ — क्या काम है?"
-            addBubble(
+            val prompt = "हाँ बोलो! मैं सुन रही हूँ — क्या पूछना या करवाना है?"
+            liveSession.addBubble(
                 fromMaya = true,
                 text = prompt,
                 tag = if (source == "voice_energy") "Wake: \"Maya\"" else voice.name,
             )
             speaker.speak(prompt, _uiState.value.isMuted, _uiState.value.killSwitchActive)
-            delay(500)
-            wakeController.setTransientState(WakeState.CAPTURING_COMMAND)
-            delay(900)
+            delay(450)
             if (!_uiState.value.killSwitchActive && !_uiState.value.isMuted) {
                 wakeController.setTransientState(
                     if (_uiState.value.profile.wakeWordEnabled) WakeState.LISTENING_FOR_WAKE else WakeState.IDLE,
@@ -337,151 +357,15 @@ class MayaViewModel(
         submitCommand(command, sourceTag = label)
     }
 
-    fun submitCommand(rawText: String = _uiState.value.commandInput, sourceTag: String? = null) {
+    fun submitCommand(
+        rawText: String = _uiState.value.commandInput,
+        sourceTag: String? = null,
+    ) {
         val text = rawText.trim()
-        if (text.isBlank()) return
-        _uiState.update { it.copy(commandInput = "") }
-        addBubble(fromMaya = false, text = text, tag = sourceTag)
-
-        viewModelScope.launch {
-            if (_uiState.value.killSwitchActive) {
-                val blocked = "Stop mode ON hai — pehle Resume tap karo, phir main jawab doongi."
-                addBubble(fromMaya = true, text = blocked, tag = "Stopped")
-                return@launch
-            }
-
-            wakeController.setTransientState(WakeState.THINKING)
-
-            val snapshot = screenProvider.latestSnapshot()
-            val deviceCtx = DeviceContextHelper.snapshot(container.appContext)
-            val state = _uiState.value
-            val voice = MayaVoices.byId(state.selectedVoiceId)
-
-            var proposed = MayaPersonaEngine.buildProposedAction(
-                utterance = text,
-                profile = state.profile.copy(voiceId = voice.id),
-                memories = state.memories,
-                rules = state.rules,
-                screenContext = snapshot,
-                deviceContext = deviceCtx,
-            )
-
-            // Upgrade open-ended chat & reply drafts via live Supabase Edge Functions when signed in.
-            if (state.authSession.isSignedIn && SupabaseConfig.isLiveReady) {
-                when (proposed.type) {
-                    ActionType.SEND_WHATSAPP_REPLY -> {
-                        val edgeDraft = repository.draftReplyViaEdge(
-                            incomingMessage = snapshot?.visibleText ?: text,
-                            preferredTone = state.profile.preferredTone,
-                        )
-                        if (edgeDraft != null) {
-                            proposed = proposed.copy(
-                                draftText = edgeDraft.draftText,
-                                mayaCommentary = "Edge draft ready (${edgeDraft.memoriesReferenced} memories). Dekh lo, bhej doon?",
-                            )
-                        }
-                    }
-                    ActionType.SUMMARIZE_SCREEN -> if (snapshot != null) {
-                        val edgeSummary = repository.understandScreenViaEdge(snapshot.appPackage, snapshot.visibleText)
-                        if (!edgeSummary.isNullOrBlank()) {
-                            proposed = proposed.copy(screenSummary = edgeSummary, draftText = edgeSummary, mayaCommentary = edgeSummary)
-                        }
-                    }
-                    ActionType.GENERAL_CHAT -> {
-                        val liveReply = repository.chatViaEdge(
-                            message = text,
-                            voiceName = voice.name,
-                            displayName = state.profile.displayName,
-                            deviceTime = "${deviceCtx.dayOfWeek}, ${deviceCtx.timeText}",
-                            batteryPercent = deviceCtx.batteryPercent,
-                            history = state.chat.map { it.fromMaya to it.text },
-                        )
-                        if (!liveReply.isNullOrBlank()) {
-                            proposed = proposed.copy(draftText = liveReply, mayaCommentary = liveReply)
-                        }
-                    }
-                    else -> Unit
-                }
-            } else {
-                delay(220)
-            }
-
-            if (proposed.type == ActionType.SAVE_MEMORY) {
-                repository.addMemory(MemoryCategory.OTHER, proposed.draftText)
-            }
-
-            val result = executor.execute(
-                action = proposed,
-                autonomousMode = state.autonomousMode,
-                killSwitchActive = state.killSwitchActive,
-            )
-
-            var shouldSpeakText: String? = null
-            when (result) {
-                is ActionResult.NeedsApproval -> {
-                    _uiState.update {
-                        it.copy(
-                            pendingAction = proposed,
-                            draftTextEdit = proposed.draftText,
-                        )
-                    }
-                    addBubble(fromMaya = true, text = proposed.mayaCommentary, tag = "Approval Needed")
-                    shouldSpeakText = proposed.mayaCommentary
-                    wakeController.setTransientState(WakeState.SPEAKING)
-                }
-                is ActionResult.Executed -> {
-                    val replyTag = when (proposed.type) {
-                        ActionType.OPEN_APP -> "Opened App"
-                        ActionType.SAVE_MEMORY -> "Remembered"
-                        else -> voice.name
-                    }
-                    addBubble(fromMaya = true, text = proposed.mayaCommentary, tag = replyTag)
-                    shouldSpeakText = proposed.mayaCommentary
-                    repository.appendLog(
-                        screenSummary = proposed.screenSummary,
-                        proposedAction = proposed.draftText,
-                        approved = state.autonomousMode || !proposed.requiresConfirmation,
-                        status = result.logStatus,
-                    )
-                    wakeController.setTransientState(WakeState.SPEAKING)
-                }
-                is ActionResult.Blocked -> {
-                    addBubble(fromMaya = true, text = result.reason, tag = "Stopped")
-                    repository.appendLog(
-                        screenSummary = proposed.screenSummary,
-                        proposedAction = proposed.draftText,
-                        approved = false,
-                        status = result.logStatus,
-                    )
-                }
-                is ActionResult.Failed -> {
-                    addBubble(fromMaya = true, text = result.error, tag = "Heads Up")
-                    shouldSpeakText = result.error
-                }
-            }
-
-            if (!shouldSpeakText.isNullOrBlank() && state.voiceRepliesEnabled && !state.isMuted && !state.killSwitchActive) {
-                speaker.speak(shouldSpeakText, state.isMuted, state.killSwitchActive)
-                // Safety fallback: resume Live Talk if TTS callback doesn't fire within 3.2s
-                if (state.liveTalk.isActive) {
-                    delay(2800)
-                    if (waitingForTtsResume) {
-                        waitingForTtsResume = false
-                        liveTalkController.resumeAfterMayaSpeech()
-                    }
-                }
-            } else if (state.liveTalk.isActive && !state.isMuted && !state.killSwitchActive) {
-                delay(450)
-                liveTalkController.resumeAfterMayaSpeech()
-            }
-
-            delay(400)
-            if (!_uiState.value.killSwitchActive && !_uiState.value.isMuted) {
-                wakeController.setTransientState(
-                    if (_uiState.value.profile.wakeWordEnabled) WakeState.LISTENING_FOR_WAKE else WakeState.IDLE,
-                )
-            }
-        }
+        val image = _uiState.value.attachedImage
+        if (text.isBlank() && image == null) return
+        _uiState.update { it.copy(commandInput = "", attachedImage = null) }
+        liveSession.processUtterance(rawText = text, sourceTag = sourceTag, attachedImage = image)
     }
 
     fun updateDraftEdit(value: String) {
@@ -491,22 +375,25 @@ class MayaViewModel(
     fun approvePendingAction() {
         val action = _uiState.value.pendingAction ?: return
         val edited = action.copy(draftText = _uiState.value.draftTextEdit.trim().ifBlank { action.draftText })
-        _uiState.update { it.copy(pendingAction = null) }
+        liveSession.setPendingAction(null)
 
         viewModelScope.launch {
             val result = executor.runApproved(edited, killSwitchActive = _uiState.value.killSwitchActive)
             when (result) {
                 is ActionResult.Executed -> {
-                    addBubble(fromMaya = true, text = result.message, tag = "Sent")
+                    liveSession.addBubble(fromMaya = true, text = result.message, tag = "Sent")
+                    if (liveSession.liveTalkController.isSessionActive) {
+                        liveSession.liveTalkController.pauseForMayaSpeech("माया बोल रही है…")
+                    }
                     speaker.speak("हो गया, भेज दिया!", _uiState.value.isMuted, _uiState.value.killSwitchActive)
                     repository.appendLog(edited.screenSummary, edited.draftText, true, ActionStatus.EXECUTED)
                 }
                 is ActionResult.Blocked -> {
-                    addBubble(fromMaya = true, text = result.reason, tag = "Stopped")
+                    liveSession.addBubble(fromMaya = true, text = result.reason, tag = "Stopped")
                     repository.appendLog(edited.screenSummary, edited.draftText, false, ActionStatus.BLOCKED_BY_KILLSWITCH)
                 }
                 is ActionResult.Failed -> {
-                    addBubble(fromMaya = true, text = result.error, tag = "Heads Up")
+                    liveSession.addBubble(fromMaya = true, text = result.error, tag = "Heads Up", isError = true)
                     repository.appendLog(edited.screenSummary, edited.draftText, true, ActionStatus.FAILED)
                 }
                 is ActionResult.NeedsApproval -> Unit
@@ -516,9 +403,9 @@ class MayaViewModel(
 
     fun dismissPendingAction() {
         val action = _uiState.value.pendingAction ?: return
-        _uiState.update { it.copy(pendingAction = null) }
+        liveSession.setPendingAction(null)
         viewModelScope.launch {
-            addBubble(fromMaya = true, text = "ठीक है, अभी कैंसल कर दिया। जब बोलोगे तब भेज दूँगी।", tag = "Skipped")
+            liveSession.addBubble(fromMaya = true, text = "ठीक है, अभी कैंसल कर दिया। जब बोलोगे तब भेज दूँगी।", tag = "Skipped")
             repository.appendLog(action.screenSummary, action.draftText, false, ActionStatus.DISMISSED)
         }
     }
@@ -531,7 +418,7 @@ class MayaViewModel(
             } else if (!profile.wakeWordEnabled) {
                 wakeController.stop()
             }
-            _uiState.update { it.copy(bannerMessage = "Maya profile updated!") }
+            _uiState.update { it.copy(bannerMessage = "माया प्रोफ़ाइल अपडेट हो गई!") }
         }
     }
 
@@ -564,7 +451,7 @@ class MayaViewModel(
         if (content.isBlank()) return
         viewModelScope.launch {
             repository.addMemory(category, content)
-            _uiState.update { it.copy(bannerMessage = "Pakka yaad rakh liya!") }
+            _uiState.update { it.copy(bannerMessage = "पक्का याद रख लिया!") }
         }
     }
 
@@ -619,25 +506,6 @@ class MayaViewModel(
             _uiState.update { it.copy(bannerMessage = "Signed out of Supabase. Local Vault active.") }
         }
     }
-
-    override fun onCleared() {
-        liveTalkController.release()
-        speaker.shutdown()
-        super.onCleared()
-    }
-
-    private fun addBubble(fromMaya: Boolean, text: String, tag: String? = null) {
-        val bubble = ChatBubble(
-            id = UUID.randomUUID().toString(),
-            fromMaya = fromMaya,
-            text = text,
-            tag = tag,
-            timestampLabel = timeLabel(),
-        )
-        _uiState.update { state -> state.copy(chat = (state.chat + bubble).takeLast(60)) }
-    }
-
-    private fun timeLabel(): String = SimpleDateFormat("h:mm a", Locale.US).format(Date())
 
     private data class Tuple5<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 

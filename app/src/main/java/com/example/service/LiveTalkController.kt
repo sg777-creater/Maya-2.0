@@ -17,23 +17,40 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Error-resilient in-app Live Talk loop built on Android SpeechRecognizer.
- * Handles ERROR_NO_MATCH, ERROR_SPEECH_TIMEOUT, ERROR_RECOGNIZER_BUSY, and transient
- * network hiccups silently with clean cooldown restarts so natural conversation never crashes
- * or shows jarring error dialogs.
+ * Background-persistent, ultra-responsive, echo-proof Live Talk loop.
+ *
+ * Self-echo defenses:
+ * 1. Destroys SpeechRecognizer synchronously BEFORE Maya speaks so zero buffered TTS leaks back.
+ * 2. Hard-gates all callbacks while [isPausedForSpeech] is true or inside [ECHO_COOLDOWN_MS].
+ * 3. Checks up to 3 recognition alternatives against [isSelfEcho] and silently drops echoes.
+ * 4. Keeps running across Home screen, YouTube, WhatsApp, etc. until user explicitly stops.
  */
 class LiveTalkController(
     private val context: Context,
     private val onTranscriptReady: (String) -> Unit,
+    private val isSelfEcho: (String) -> Boolean = { false },
+    private val isMayaStillSpeaking: () -> Boolean = { false },
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var restartRunnable: Runnable? = null
+
+    @Volatile
+    private var sessionActive = false
+
+    @Volatile
     private var isPausedForSpeech = false
+
+    @Volatile
+    private var echoGuardUntilMs = 0L
+
     private var consecutiveFailures = 0
 
     private val _state = MutableStateFlow(LiveTalkState())
     val state: StateFlow<LiveTalkState> = _state.asStateFlow()
+
+    val isSessionActive: Boolean
+        get() = sessionActive
 
     fun isAvailable(): Boolean = runCatching {
         SpeechRecognizer.isRecognitionAvailable(context)
@@ -47,6 +64,7 @@ class LiveTalkController(
     fun startLiveTalk() {
         mainHandler.post {
             if (!hasMicPermission()) {
+                sessionActive = false
                 _state.update {
                     it.copy(
                         isActive = false,
@@ -57,6 +75,7 @@ class LiveTalkController(
                 return@post
             }
             if (!isAvailable()) {
+                sessionActive = false
                 _state.update {
                     it.copy(
                         isActive = false,
@@ -66,24 +85,28 @@ class LiveTalkController(
                 }
                 return@post
             }
+            sessionActive = true
             consecutiveFailures = 0
-            isPausedForSpeech = false
+            isPausedForSpeech = isMayaStillSpeaking()
             _state.update {
                 it.copy(
                     isActive = true,
-                    isSpeaking = false,
+                    isSpeaking = isPausedForSpeech,
                     partialTranscript = "",
-                    statusHint = "लाइव टॉक चालू है — खुलकर बोलो, मैं सुन रही हूँ",
+                    statusHint = "लाइव टॉक चालू है — किसी भी ऐप में रहो, मैं सुनती रहूँगी",
                 )
             }
-            beginListeningInternal()
+            if (!isPausedForSpeech) {
+                beginListeningInternal()
+            }
         }
     }
 
     fun stopLiveTalk() {
+        sessionActive = false
+        isPausedForSpeech = false
         mainHandler.post {
             cancelScheduledRestart()
-            isPausedForSpeech = false
             destroyRecognizer()
             _state.value = LiveTalkState(
                 isActive = false,
@@ -95,32 +118,66 @@ class LiveTalkController(
         }
     }
 
-    fun pauseForMayaSpeech() {
+    /**
+     * Called synchronously right before Maya starts thinking/speaking.
+     * Immediately destroys SpeechRecognizer so Maya CANNOT hear her own TTS audio.
+     */
+    fun pauseForMayaSpeech(statusLabel: String = "माया बोल रही है…") {
+        isPausedForSpeech = true
         mainHandler.post {
-            if (!_state.value.isActive) return@post
-            isPausedForSpeech = true
             cancelScheduledRestart()
-            runCatching { recognizer?.stopListening() }
-            runCatching { recognizer?.cancel() }
-            _state.update {
-                it.copy(isListening = false, isSpeaking = true, partialTranscript = "", statusHint = "माया बोल रही है…")
+            destroyRecognizer()
+            if (sessionActive) {
+                _state.update {
+                    it.copy(
+                        isListening = false,
+                        isSpeaking = true,
+                        partialTranscript = "",
+                        statusHint = statusLabel,
+                    )
+                }
             }
         }
     }
 
-    fun resumeAfterMayaSpeech() {
+    /**
+     * Called only after Maya's TTS utterance fully finishes (or errors/times out).
+     * Waits [ECHO_COOLDOWN_MS] so room/speaker reverb tail vanishes before reopening the mic.
+     */
+    fun resumeAfterMayaSpeech(extraCooldownMs: Long = ECHO_COOLDOWN_MS) {
         mainHandler.post {
-            if (!_state.value.isActive) return@post
+            if (!sessionActive) return@post
+            if (isMayaStillSpeaking()) {
+                scheduleResumeCheck(300L)
+                return@post
+            }
             isPausedForSpeech = false
+            echoGuardUntilMs = System.currentTimeMillis() + 1_200L
             _state.update {
                 it.copy(isSpeaking = false, partialTranscript = "", statusHint = "बोलो, मैं सुन रही हूँ…")
             }
-            scheduleRestart(delayMs = 350L)
+            scheduleRestart(delayMs = extraCooldownMs)
         }
     }
 
+    private fun scheduleResumeCheck(delayMs: Long) {
+        cancelScheduledRestart()
+        val runnable = Runnable {
+            if (sessionActive) {
+                if (isMayaStillSpeaking()) scheduleResumeCheck(300L)
+                else resumeAfterMayaSpeech(ECHO_COOLDOWN_MS)
+            }
+        }
+        restartRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
     private fun beginListeningInternal() {
-        if (!_state.value.isActive || isPausedForSpeech) return
+        if (!sessionActive || isPausedForSpeech) return
+        if (isMayaStillSpeaking()) {
+            pauseForMayaSpeech()
+            return
+        }
         cancelScheduledRestart()
 
         runCatching {
@@ -134,22 +191,25 @@ class LiveTalkController(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                // Snappier turn-taking for fast human-like live conversation
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 250L)
             }
             _state.update { it.copy(isListening = true, partialTranscript = "", statusHint = "सुन रही हूँ…") }
             recognizer?.startListening(intent)
         }.onFailure {
             destroyRecognizer()
-            scheduleRestart(delayMs = 700L)
+            if (sessionActive) scheduleRestart(delayMs = 550L)
         }
     }
 
     private fun scheduleRestart(delayMs: Long) {
         cancelScheduledRestart()
         val runnable = Runnable {
-            if (_state.value.isActive && !isPausedForSpeech) {
+            if (sessionActive && !isPausedForSpeech) {
                 beginListeningInternal()
             }
         }
@@ -169,19 +229,18 @@ class LiveTalkController(
     }
 
     fun release() {
-        mainHandler.post {
-            cancelScheduledRestart()
-            destroyRecognizer()
-        }
+        stopLiveTalk()
     }
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            if (!sessionActive || isPausedForSpeech || isMayaStillSpeaking()) return
             consecutiveFailures = 0
             _state.update { it.copy(isListening = true, statusHint = "सुन रही हूँ…") }
         }
 
         override fun onBeginningOfSpeech() {
+            if (!sessionActive || isPausedForSpeech || isMayaStillSpeaking()) return
             _state.update { it.copy(isListening = true, statusHint = "हाँ, सुन रही हूँ…") }
         }
 
@@ -190,64 +249,87 @@ class LiveTalkController(
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
-            _state.update { it.copy(isListening = false, statusHint = "सोच रही हूँ…") }
+            if (!sessionActive || isPausedForSpeech) return
+            _state.update { it.copy(isListening = false, statusHint = "समझ रही हूँ…") }
         }
 
         override fun onError(error: Int) {
-            if (!_state.value.isActive || isPausedForSpeech) return
+            // Never kill an active background Live Talk session on transient errors.
+            if (!sessionActive || isPausedForSpeech) return
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                 -> {
-                    // Normal silence during live conversation — quietly listen again, zero error spam.
                     _state.update { it.copy(isListening = false, partialTranscript = "", statusHint = "बोलो, मैं यहीं हूँ…") }
-                    scheduleRestart(delayMs = 420L)
+                    scheduleRestart(delayMs = 280L)
                 }
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
                 SpeechRecognizer.ERROR_CLIENT,
+                SpeechRecognizer.ERROR_AUDIO,
                 -> {
                     destroyRecognizer()
-                    scheduleRestart(delayMs = 700L)
+                    scheduleRestart(delayMs = 600L)
                 }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     stopLiveTalk()
                 }
                 else -> {
-                    // Transient network / audio hiccup — smooth retry with bounded backoff.
                     consecutiveFailures++
                     destroyRecognizer()
-                    val delayMs = (600L * consecutiveFailures.coerceAtMost(4))
-                    _state.update { it.copy(isListening = false, statusHint = "एक सेकंड, दोबारा सुन रही हूँ…") }
+                    val delayMs = (500L * consecutiveFailures.coerceAtMost(4))
+                    _state.update { it.copy(isListening = false, statusHint = "एक सेकंड, दोबारा जुड़ रही हूँ…") }
                     scheduleRestart(delayMs = delayMs)
                 }
             }
         }
 
         override fun onResults(results: Bundle?) {
-            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.trim()
-            if (!_state.value.isActive) return
-            if (!spoken.isNullOrBlank()) {
-                consecutiveFailures = 0
-                isPausedForSpeech = true
-                _state.update { it.copy(isListening = false, partialTranscript = "") }
-                onTranscriptReady(spoken)
-            } else {
-                scheduleRestart(delayMs = 350L)
+            if (!sessionActive || isPausedForSpeech || isMayaStillSpeaking()) {
+                return
             }
+            val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+
+            if (alternatives.isEmpty()) {
+                scheduleRestart(delayMs = 220L)
+                return
+            }
+
+            // Pick the first candidate that is NOT Maya's own voice echo.
+            val accepted = alternatives.firstOrNull { !isSelfEcho(it) }
+            if (accepted == null) {
+                // Silent drop of self-echo — keep listening seamlessly with zero self-reply!
+                _state.update { it.copy(isListening = false, partialTranscript = "", statusHint = "बोलो, मैं सुन रही हूँ…") }
+                scheduleRestart(delayMs = 300L)
+                return
+            }
+
+            consecutiveFailures = 0
+            // Immediately destroy recognizer BEFORE Maya begins thinking/speaking.
+            isPausedForSpeech = true
+            destroyRecognizer()
+            _state.update { it.copy(isListening = false, partialTranscript = "", statusHint = "सोच रही हूँ…") }
+            onTranscriptReady(accepted)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (!sessionActive || isPausedForSpeech || isMayaStillSpeaking()) return
+            if (System.currentTimeMillis() < echoGuardUntilMs) return
             val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
                 ?.trim()
                 .orEmpty()
-            if (partial.isNotBlank()) {
+            if (partial.isNotBlank() && !isSelfEcho(partial)) {
                 _state.update { it.copy(partialTranscript = partial) }
             }
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    companion object {
+        const val ECHO_COOLDOWN_MS = 680L
     }
 }

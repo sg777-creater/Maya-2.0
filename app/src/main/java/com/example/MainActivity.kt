@@ -2,9 +2,14 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -13,6 +18,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
@@ -47,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.configureAppCheck
 import com.example.service.MayaMediaProjectionService
 import com.example.service.MayaWakeService
 import com.example.ui.MayaViewModel
@@ -68,6 +76,9 @@ import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.RulesScreen
 import com.example.ui.screens.SetupScreen
 import com.example.ui.theme.MayaTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class MayaTab(
     val label: String,
@@ -89,6 +100,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // MUST run before enableEdgeToEdge(), setContent, ViewModels, or any Firebase AI call.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -103,6 +116,7 @@ class MainActivity : ComponentActivity() {
 private fun MayaAppRoot(viewModel: MayaViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var currentTab by rememberSaveable { mutableStateOf(MayaTab.HOME) }
     var showVoicePicker by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -115,6 +129,16 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
         val msg = state.bannerMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearBanner()
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val scaled = decodeScaledBitmap(context, uri, maxDimension = 1280)
+            viewModel.attachImage(scaled)
+        }
     }
 
     val wakePermissionLauncher = rememberLauncherForActivityResult(
@@ -130,9 +154,12 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
     }
 
     val liveTalkPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
+            MayaWakeService.startLiveTalk(context)
             viewModel.startLiveTalkAfterPermission()
         }
     }
@@ -165,17 +192,25 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
 
     fun handleToggleLiveTalk() {
         if (state.liveTalk.isActive) {
+            MayaWakeService.stopLiveTalk(context)
             viewModel.toggleLiveTalk()
             return
         }
-        val hasMic = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic) {
-            viewModel.toggleLiveTalk()
+        val needed = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (needed.isEmpty()) {
+            MayaWakeService.startLiveTalk(context)
+            viewModel.startLiveTalkAfterPermission()
         } else {
-            liveTalkPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            liveTalkPermissionLauncher.launch(needed.toTypedArray())
         }
     }
 
@@ -184,6 +219,12 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
         mgr?.createScreenCaptureIntent()?.let { intent ->
             runCatching { mediaProjectionLauncher.launch(intent) }
         }
+    }
+
+    fun openPhotoPicker() {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -246,7 +287,7 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
                         wakeState = state.wakeState,
                         isMuted = state.isMuted,
                         killSwitchActive = state.killSwitchActive,
-                        supabaseModeLabel = state.supabaseStatus.modeLabel,
+                        supabaseModeLabel = "Gemini AI · ${state.selectedAiMode.label}",
                         onToggleMute = viewModel::toggleMute,
                         onToggleKillSwitch = {
                             if (!state.killSwitchActive) MayaWakeService.stop(context)
@@ -266,6 +307,10 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
                                 onTapOrb = viewModel::triggerSimulatedWake,
                                 onToggleLiveTalk = ::handleToggleLiveTalk,
                                 onOpenVoicePicker = { showVoicePicker = true },
+                                onSelectAiMode = viewModel::selectAiMode,
+                                onPickImage = ::openPhotoPicker,
+                                onClearAttachedImage = viewModel::clearAttachedImage,
+                                onClearChat = viewModel::clearChat,
                                 onCommandInputChange = viewModel::updateCommandInput,
                                 onSubmitCommand = { viewModel.submitCommand() },
                                 onToggleAutonomous = viewModel::toggleAutonomousMode,
@@ -351,4 +396,46 @@ private fun MayaAppRoot(viewModel: MayaViewModel) {
             },
         )
     }
+}
+
+private suspend fun decodeScaledBitmap(
+    context: Context,
+    uri: Uri,
+    maxDimension: Int,
+): Bitmap? = withContext(Dispatchers.IO) {
+    runCatching {
+        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val maxSide = maxOf(w, h)
+                if (maxSide > maxDimension) {
+                    val scale = maxDimension.toFloat() / maxSide.toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        } ?: return@runCatching null
+
+        val maxSide = maxOf(raw.width, raw.height)
+        if (maxSide <= maxDimension) {
+            raw
+        } else {
+            val scale = maxDimension.toFloat() / maxSide.toFloat()
+            Bitmap.createScaledBitmap(
+                raw,
+                (raw.width * scale).toInt().coerceAtLeast(1),
+                (raw.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        }
+    }.getOrNull()
 }

@@ -7,6 +7,8 @@
     <string name="notification_channel_capture_desc">Active only while you explicitly share screen context with Maya.</string>
     <string name="notif_wake_title">Maya is listening softly</string>
     <string name="notif_wake_text">Say \"Maya\" anytime, or tap Mute / Stop below.</string>
+    <string name="notif_live_title">माया लाइव टॉक चालू है</string>
+    <string name="notif_live_text">YouTube या किसी भी ऐप में बात जारी रहेगी। बंद करने के लिए Stop दबाएं।</string>
     <string name="notif_wake_muted">Maya mic is muted</string>
     <string name="notif_action_mute">Mute</string>
     <string name="notif_action_unmute">Unmute</string>

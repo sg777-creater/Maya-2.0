@@ -147,6 +147,8 @@ data class ChatBubble(
     val text: String,
     val tag: String? = null,
     val timestampLabel: String,
+    val isError: Boolean = false,
+    val hasAttachment: Boolean = false,
 )
 
 data class SupabaseStatus(

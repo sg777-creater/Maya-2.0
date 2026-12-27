@@ -58,6 +58,9 @@ class WakeWordController(
     @Volatile
     private var running = false
 
+    @Volatile
+    private var suspendedForLiveTalk = false
+
     override val isRunning: Boolean
         get() = running
 
@@ -79,7 +82,7 @@ class WakeWordController(
             return
         }
         _wakeState.value = WakeState.LISTENING_FOR_WAKE
-        if (!hasRecordAudioPermission() || audioJob?.isActive == true) return
+        if (suspendedForLiveTalk || !hasRecordAudioPermission() || audioJob?.isActive == true) return
         startAudioLoop()
     }
 
@@ -93,6 +96,21 @@ class WakeWordController(
         }
     }
 
+    fun suspendForLiveTalk() {
+        suspendedForLiveTalk = true
+        audioJob?.cancel()
+        audioJob = null
+        _audioLevel.value = 0f
+    }
+
+    fun resumeFromLiveTalk() {
+        suspendedForLiveTalk = false
+        if (running && !_isMuted.value && !_isKilled.value && hasRecordAudioPermission() && audioJob?.isActive != true) {
+            _wakeState.value = WakeState.LISTENING_FOR_WAKE
+            startAudioLoop()
+        }
+    }
+
     override fun setMuted(muted: Boolean) {
         _isMuted.value = muted
         if (muted) {
@@ -102,7 +120,7 @@ class WakeWordController(
             if (!_isKilled.value) _wakeState.value = WakeState.MUTED
         } else if (!_isKilled.value && running) {
             _wakeState.value = WakeState.LISTENING_FOR_WAKE
-            if (hasRecordAudioPermission()) startAudioLoop()
+            if (!suspendedForLiveTalk && hasRecordAudioPermission()) startAudioLoop()
         } else if (!_isKilled.value) {
             _wakeState.value = WakeState.IDLE
         }
@@ -111,6 +129,7 @@ class WakeWordController(
     fun engageKillSwitch() {
         _isKilled.value = true
         running = false
+        suspendedForLiveTalk = false
         audioJob?.cancel()
         audioJob = null
         _audioLevel.value = 0f

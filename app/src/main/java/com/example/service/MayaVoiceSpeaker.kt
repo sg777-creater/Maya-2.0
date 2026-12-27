@@ -1,22 +1,45 @@
 package com.example.service
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import com.example.data.model.MayaVoiceProfile
 import com.example.data.model.MayaVoices
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Enhanced multi-voice TextToSpeech engine supporting 7 distinct female voice profiles.
- * Inspects installed device voices and maps each profile to a distinct female voice +
- * tailored pitch and speech rate so every voice sounds genuinely different.
+ * Natural multi-voice Hindi TextToSpeech engine with:
+ * - 7 distinct female `hi-IN` voices tuned to warm human prosody
+ * - Strict utterance ID tracking so stale callbacks never unlock the mic early
+ * - Audio focus ducking (briefly lowers YouTube/music while Maya speaks, then restores)
+ * - Recent-speech ring buffer powering the Live Talk self-echo shield
  */
 class MayaVoiceSpeaker(context: Context) {
 
+    private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
+    private var focusRequest: AudioFocusRequest? = null
+    private val utteranceSeq = AtomicLong(0L)
+    private val recentSpoken = ArrayDeque<String>()
+
+    @Volatile
+    private var activeUtteranceId: String? = null
+
     @Volatile
     private var ready = false
+
+    @Volatile
+    var isSpeaking: Boolean = false
+        private set
+
+    @Volatile
+    var lastFinishedAtMs: Long = 0L
+        private set
 
     @Volatile
     var enabled: Boolean = true
@@ -35,27 +58,82 @@ class MayaVoiceSpeaker(context: Context) {
             tts = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     rankedFemaleVoices = discoverFemaleVoices(tts)
+                    runCatching {
+                        tts?.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build(),
+                        )
+                    }
                     applyProfile(currentProfile)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
-                            onSpeakingChanged?.invoke(true)
+                            if (utteranceId == null || utteranceId == activeUtteranceId) {
+                                isSpeaking = true
+                                onSpeakingChanged?.invoke(true)
+                            }
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            onSpeakingChanged?.invoke(false)
+                            handleUtteranceEnded(utteranceId)
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            onSpeakingChanged?.invoke(false)
+                            handleUtteranceEnded(utteranceId)
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            onSpeakingChanged?.invoke(false)
+                            handleUtteranceEnded(utteranceId)
                         }
                     })
                     ready = true
                 }
+            }
+        }
+    }
+
+    private fun handleUtteranceEnded(utteranceId: String?) {
+        val current = activeUtteranceId
+        if (current != null && utteranceId != null && utteranceId != current) {
+            return // Ignore stale callback from an interrupted older utterance.
+        }
+        activeUtteranceId = null
+        isSpeaking = false
+        lastFinishedAtMs = System.currentTimeMillis()
+        abandonDuckingFocus()
+        onSpeakingChanged?.invoke(false)
+    }
+
+    private fun requestDuckingFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                    .also { focusRequest = it }
+                audioManager?.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        }
+    }
+
+    private fun abandonDuckingFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(null)
             }
         }
     }
@@ -73,23 +151,47 @@ class MayaVoiceSpeaker(context: Context) {
 
     fun installedFemaleVoiceCount(): Int = rankedFemaleVoices.size
 
-    fun speak(text: String, muted: Boolean, killSwitchActive: Boolean) {
-        if (!enabled || !ready || muted || killSwitchActive) return
-        speakInternal(text, force = false)
+    fun speak(text: String, muted: Boolean, killSwitchActive: Boolean): Boolean {
+        if (!enabled || !ready || muted || killSwitchActive) return false
+        return speakInternal(text, force = false)
     }
 
-    private fun speakInternal(text: String, force: Boolean) {
-        if (!force && !enabled) return
+    fun isLikelySelfEcho(heardText: String, windowMs: Long = 8_000L): Boolean {
+        if (isSpeaking) return true
+        val elapsed = System.currentTimeMillis() - lastFinishedAtMs
+        if (lastFinishedAtMs > 0L && elapsed > windowMs) return false
+        val snapshot = synchronized(recentSpoken) { recentSpoken.toList() }
+        return matchesRecentSpeech(heardText, snapshot)
+    }
+
+    private fun speakInternal(text: String, force: Boolean): Boolean {
+        if (!force && !enabled) return false
         val clean = normalizeForHindiTts(text).take(380)
         if (clean.isBlank()) {
-            onSpeakingChanged?.invoke(false)
-            return
+            handleUtteranceEnded(activeUtteranceId)
+            return false
         }
-        runCatching {
+        synchronized(recentSpoken) {
+            recentSpoken.addLast(clean)
+            while (recentSpoken.size > 4) recentSpoken.removeFirst()
+        }
+        val uid = "maya_reply_${utteranceSeq.incrementAndGet()}"
+        activeUtteranceId = uid
+        isSpeaking = true
+        onSpeakingChanged?.invoke(true)
+        requestDuckingFocus()
+        return runCatching {
             applyProfile(currentProfile)
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "maya_reply_${System.currentTimeMillis()}")
-        }.onFailure {
-            onSpeakingChanged?.invoke(false)
+            val status = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uid)
+            if (status == TextToSpeech.ERROR) {
+                handleUtteranceEnded(uid)
+                false
+            } else {
+                true
+            }
+        }.getOrElse {
+            handleUtteranceEnded(uid)
+            false
         }
     }
 
@@ -127,7 +229,6 @@ class MayaVoiceSpeaker(context: Context) {
         )
         val maleExclusions = listOf("#male", "male_", "-m-", "hib", "hie", "iom", "iod", "end")
 
-        // Strictly use Hindi voices (including high-quality neural/network voices when present).
         val hindiVoices = allVoices.filter { v -> v.locale.language == "hi" }
         val relevant = hindiVoices.ifEmpty {
             allVoices.filter { v -> v.locale.country == "IN" && v.locale.language == "en" }
@@ -153,9 +254,30 @@ class MayaVoiceSpeaker(context: Context) {
             .distinctBy { it.name }
     }
 
+    fun stop() {
+        activeUtteranceId = null
+        isSpeaking = false
+        lastFinishedAtMs = System.currentTimeMillis()
+        runCatching { tts?.stop() }
+        abandonDuckingFocus()
+        onSpeakingChanged?.invoke(false)
+    }
+
+    fun shutdown() {
+        activeUtteranceId = null
+        isSpeaking = false
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        abandonDuckingFocus()
+        ready = false
+    }
+
     companion object {
         private val EMOJI_OR_SYMBOL = Regex("[\\p{So}\\p{Cs}]+")
         private val MARKDOWN = Regex("[*_`#~]")
+        private val PUNCTUATION = Regex("[!?,।.\"'()\\[\\]{}:;\\-–—·…]+")
         private val TECH_REPLACEMENTS = listOf(
             Regex("(?i)\\bwhatsapp\\b") to "वॉट्सऐप",
             Regex("(?i)\\byoutube\\b") to "यूट्यूब",
@@ -184,10 +306,6 @@ class MayaVoiceSpeaker(context: Context) {
             Regex("(?i)\\bai\\b") to "ए आई",
         )
 
-        /**
-         * Cleans text and converts common English UI/tech tokens to Devanagari
-         * so Android Hindi (`hi-IN`) TTS delivers natural, human-sounding speech.
-         */
         fun normalizeForHindiTts(raw: String): String {
             var s = raw
                 .replace(MARKDOWN, "")
@@ -202,18 +320,34 @@ class MayaVoiceSpeaker(context: Context) {
             }
             return s.replace(Regex("\\s{2,}"), " ").trim()
         }
-    }
 
-    fun stop() {
-        runCatching { tts?.stop() }
-        onSpeakingChanged?.invoke(false)
-    }
+        private fun normalizeForEchoCompare(raw: String): String =
+            normalizeForHindiTts(raw)
+                .lowercase()
+                .replace(PUNCTUATION, " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
 
-    fun shutdown() {
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
+        /**
+         * Detects when SpeechRecognizer accidentally transcribed Maya's own TTS speaker output.
+         */
+        fun matchesRecentSpeech(candidateRaw: String, recentMayaLines: List<String>): Boolean {
+            if (recentMayaLines.isEmpty()) return false
+            val cand = normalizeForEchoCompare(candidateRaw)
+            if (cand.length < 3) return false
+            val candWords = cand.split(" ").filter { it.length >= 2 }
+            if (candWords.isEmpty()) return false
+
+            return recentMayaLines.any { spokenRaw ->
+                val spoken = normalizeForEchoCompare(spokenRaw)
+                if (spoken.isBlank()) return@any false
+                if (spoken.contains(cand) && candWords.size >= 2) return@any true
+                if (cand.contains(spoken) && spoken.length >= 8) return@any true
+                val spokenWords = spoken.split(" ").filter { it.length >= 2 }.toSet()
+                val overlap = candWords.count { it in spokenWords }
+                val ratio = overlap.toFloat() / candWords.size.toFloat()
+                (candWords.size >= 2 && ratio >= 0.55f) || (candWords.size == 1 && candWords[0].length >= 5 && candWords[0] in spokenWords)
+            }
         }
-        ready = false
     }
 }

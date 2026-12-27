@@ -57,10 +57,12 @@ interface MayaRepository {
     val autonomousModeFlow: Flow<Boolean>
     val killSwitchFlow: Flow<Boolean>
     val voiceIdFlow: Flow<String>
+    val aiModeIdFlow: Flow<String>
     val authSessionFlow: StateFlow<AuthSessionState>
 
     suspend fun saveProfile(profile: UserProfile)
     suspend fun saveVoiceId(voiceId: String)
+    suspend fun saveAiModeId(modeId: String)
     suspend fun setAutonomousMode(enabled: Boolean)
     suspend fun setKillSwitch(active: Boolean)
     suspend fun upsertRule(rule: AutomationRule)
@@ -98,6 +100,7 @@ class DefaultMayaRepository(
         val AUTONOMOUS = booleanPreferencesKey("autonomous_mode")
         val KILL_SWITCH = booleanPreferencesKey("kill_switch")
         val VOICE_ID = stringPreferencesKey("selected_voice_id")
+        val AI_MODE_ID = stringPreferencesKey("selected_ai_mode_id")
     }
 
     private val moshi: Moshi = Moshi.Builder()
@@ -170,8 +173,14 @@ class DefaultMayaRepository(
 
     override val voiceIdFlow: Flow<String> = context.mayaDataStore.data.map { it[Keys.VOICE_ID] ?: "aarohi" }
 
+    override val aiModeIdFlow: Flow<String> = context.mayaDataStore.data.map { it[Keys.AI_MODE_ID] ?: "smart_ai" }
+
     override suspend fun saveVoiceId(voiceId: String) {
         context.mayaDataStore.edit { it[Keys.VOICE_ID] = voiceId }
+    }
+
+    override suspend fun saveAiModeId(modeId: String) {
+        context.mayaDataStore.edit { it[Keys.AI_MODE_ID] = modeId }
     }
 
     override suspend fun saveProfile(profile: UserProfile) {

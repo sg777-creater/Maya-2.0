@@ -96,6 +96,24 @@ class MayaActionExecutorTest {
     }
 
     @Test
+    fun `self echo detector rejects maya own recent speech and allows fresh user input`() {
+        val spoken = listOf("हाँ जी, मैं यहीं हूँ तुम्हारे साथ। बताओ किस बात ने परेशान किया है?")
+        assertTrue(MayaVoiceSpeaker.matchesRecentSpeech("बताओ किस बात ने परेशान किया है", spoken))
+        assertTrue(MayaVoiceSpeaker.matchesRecentSpeech("मैं यहीं हूँ तुम्हारे साथ", spoken))
+        assertFalse(MayaVoiceSpeaker.matchesRecentSpeech("आज ऑफिस में बहुत काम था यार", spoken))
+        assertFalse(MayaVoiceSpeaker.matchesRecentSpeech("यूट्यूब खोलो", spoken))
+    }
+
+    @Test
+    fun `emotional mind senses sadness and continues same thread on follow up`() {
+        val first = MayaPersonaEngine.buildProposedAction("आज बहुत उदास हूँ यार दिल टूट गया", profile, memories, emptyList(), null).mayaCommentary
+        val followUp = MayaPersonaEngine.buildProposedAction("हाँ यार", profile, memories, emptyList(), null).mayaCommentary
+        assertNotEquals(first, followUp)
+        assertTrue(first.length > 15)
+        assertTrue(followUp.length > 15)
+    }
+
+    @Test
     fun `battery question reports real device battery percentage`() {
         val device = DeviceContextSnapshot("9:15 PM", "26 December 2026", "Saturday", 21, 18, false)
         val reply = MayaPersonaEngine.buildProposedAction("battery kitni hai", profile, memories, emptyList(), null, device).mayaCommentary
@@ -204,5 +222,16 @@ class MayaActionExecutorTest {
         assertEquals("Arjun", provider.latestSnapshot()?.senderName)
         provider.clear()
         assertEquals(null, provider.latestSnapshot())
+    }
+
+    @Test
+    fun `four distinct gemini ai modes resolve safely with smart_ai fallback`() {
+        val modes = com.example.data.model.MayaAiMode.entries
+        assertEquals(4, modes.size)
+        assertEquals(4, modes.map { it.id }.distinct().size)
+        assertEquals(4, modes.map { it.label }.distinct().size)
+        assertTrue(modes.all { it.systemBehavior.isNotBlank() })
+        assertEquals(com.example.data.model.MayaAiMode.SMART_AI, com.example.data.model.MayaAiMode.fromId("unknown_id"))
+        assertEquals(com.example.data.model.MayaAiMode.STUDY_TUTOR, com.example.data.model.MayaAiMode.fromId("study_tutor"))
     }
 }
