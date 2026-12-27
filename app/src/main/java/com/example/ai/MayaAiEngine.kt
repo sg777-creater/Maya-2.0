@@ -71,8 +71,8 @@ class MayaAiEngine(
     ): GenerativeModel {
         val firebaseApp = ensureFirebaseApp(appContext)
             ?: throw IllegalStateException(
-                "इस APK में Firebase कॉन्फ़िगरेशन (google-services.json) नहीं मिला, इसलिए Gemini AI शुरू नहीं हो सका। " +
-                    "कृपया नया बिल्ड किया हुआ APK इंस्टॉल करें।",
+                "इस APK में google-services.json नहीं मिला, इसलिए Gemini AI शुरू नहीं हो सका। " +
+                    "GitHub repo में app/google-services.json (या Secret: GOOGLE_SERVICES_JSON) जोड़कर नया APK बिल्ड करें।",
             )
         return Firebase.ai(
             app = firebaseApp,
