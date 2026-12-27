@@ -100,9 +100,14 @@ jobs:
           fi
 
       - name: Verify Firebase configuration file
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f "app/google-services.json" ]; then
-            echo "::warning::app/google-services.json is missing! Firebase AI Logic requires it for Gemini responses."
+          if [ ! -f "app/google-services.json" ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON GitHub Secret."
+          elif [ ! -f "app/google-services.json" ]; then
+            echo "::warning::app/google-services.json is missing! Gemini AI requires app/google-services.json in the repo or GOOGLE_SERVICES_JSON secret."
           else
             echo "Found app/google-services.json"
           fi
